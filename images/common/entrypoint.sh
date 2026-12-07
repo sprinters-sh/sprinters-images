@@ -49,6 +49,9 @@ if [ "$SPRINTERS_AGENT" = "true" ]; then
   . /start-agent.sh
 fi
 
+timestamp "Writing setup info ..."
+/setup-info.sh || timestamp "Failed to write setup info, continuing without it"
+
 timestamp "Launching Runner with JIT config ..."
 run_quiet ./run.sh --jitconfig "$jit_config" &
 wait $!

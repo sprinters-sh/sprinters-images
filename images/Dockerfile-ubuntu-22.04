@@ -119,6 +119,7 @@ COPY --chmod=555 common/start-agent.sh /start-agent.sh
 COPY --chmod=555 common/job-started.sh /job-started.sh
 COPY --chmod=555 common/job-completed.sh /job-completed.sh
 COPY --chmod=555 common/publish-event.sh /publish-event.sh
+COPY --chmod=555 common/setup-info.sh /setup-info.sh
 
 # Quick sanity check ensuring the runner is fully functional
 WORKDIR /home/runner
