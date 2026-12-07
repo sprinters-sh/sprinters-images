@@ -1,10 +1,10 @@
 #!/bin/bash
 
-echo "Temp usage : $(df | grep /dev | head -1  | awk '{print $5}')"
+/usage.sh report
 
-# Opt-in "Powered by Sprinters" footer on the workflow run summary page
+# Opt-in "Powered by Sprinters" footer with the peak usage on the workflow run summary page
 if [ "${SPRINTERS_JOB_SUMMARY:-}" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-  echo '<sub>⚡ Powered by [Sprinters](https://sprinters.sh)</sub>' >> "$GITHUB_STEP_SUMMARY"
+  echo "<sub>⚡ Powered by [Sprinters](https://sprinters.sh) · $(/usage.sh summary)</sub>" >> "$GITHUB_STEP_SUMMARY"
 fi
 
-/publish-event.sh job-completed
+/publish-event.sh job-completed "\"peak_usage\":$(/usage.sh json)"

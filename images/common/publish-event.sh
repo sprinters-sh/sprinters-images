@@ -2,6 +2,8 @@
 # shellcheck disable=SC2155
 
 readonly event_name=$1
+# Optional extra JSON members for the payload, e.g. "\"key\":{...}"
+readonly extra=${2:-}
 readonly url="$SPRINTERS_RUNNER_WEBHOOK"
 if [ -z "$url" ]; then
   echo "Skipping event publishing for event: $event_name"
@@ -36,7 +38,7 @@ readonly workflow_run_id="\"workflow_run_id\":$(get_env_value_number GITHUB_RUN_
 readonly workflow_run_attempt="\"workflow_run_attempt\":$(get_env_value_number GITHUB_RUN_ATTEMPT)"
 
 uuid=$(cat /proc/sys/kernel/random/uuid)
-payload="{$event,$hostname,$timestamp,$runner_name,$repository_id,$workflow_run_id,$workflow_run_attempt}"
+payload="{$event,$hostname,$timestamp,$runner_name,$repository_id,$workflow_run_id,$workflow_run_attempt${extra:+,$extra}}"
 sha256=$(printf "%s" "$payload" | sha256sum | awk '{print $1}')
 
 curl -s -k "$url" --connect-timeout 3 \

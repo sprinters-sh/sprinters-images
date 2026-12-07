@@ -52,6 +52,10 @@ fi
 timestamp "Writing setup info ..."
 /setup-info.sh || timestamp "Failed to write setup info, continuing without it"
 
+# Started outside the runner's process tree, so the runner's cleanup of orphan processes after the job leaves it alone
+timestamp "Starting usage sampling ..."
+nohup /usage.sh sample >/dev/null 2>&1 &
+
 timestamp "Launching Runner with JIT config ..."
 run_quiet ./run.sh --jitconfig "$jit_config" &
 wait $!
