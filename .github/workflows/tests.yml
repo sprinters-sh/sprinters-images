@@ -1,0 +1,24 @@
+name: tests
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - images/common/**
+      - tests/**
+      - .github/workflows/tests.yml
+
+jobs:
+  tests:
+    runs-on:
+      - sprinters:aws:m8id.large:ubuntu-24.04-minimal:spot=rerun
+      - ${{ github.run_id }}-${{ github.run_attempt }}-tests
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Shellcheck
+        run: docker run --rm -v "$PWD:/mnt:ro" -w /mnt koalaman/shellcheck:stable -x --severity=warning images/common/*.sh tests/*.sh
+
+      - name: Tests
+        run: tests/run.sh

@@ -9,6 +9,7 @@ on:
       - images/Dockerfile-ubuntu-24.04
       - images/*.cmd
       - README.md
+      - tests/**
       - LICENSE
 
 jobs:

@@ -53,6 +53,14 @@ To add a tool, list it in `tools.txt`, add a stage that runs `tool.sh <name>` to
 in the `build` stage. A single stage can be built with `--target`, for example
 `docker build -f images/Dockerfile-ubuntu-24.04 --target pypy images`.
 
+## Tests
+
+The scripts in [`images/common`](images/common), which run in the images at boot and around each job, have tests in
+[`tests`](tests). `tests/run.sh` runs them in a stock container of every Ubuntu version the images are built on, so they
+use the same shell and tools (such as mawk) as the images, without building an image. To test a single version, pass it
+as an argument, for example `tests/run.sh 24.04`. The [`tests`](.github/workflows/tests.yml) workflow runs them, together
+with shellcheck, whenever these scripts or their tests change.
+
 ## License
 MIT License
 
