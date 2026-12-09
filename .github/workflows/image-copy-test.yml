@@ -1,0 +1,13 @@
+name: image-copy-test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  image-copy-test:
+    runs-on:
+      - sprinters:aws:us-east-2:t3.nano:ubuntu-24.04-minimal
+      - ${{ github.run_id }}-${{ github.run_attempt }}-image-copy-test
+
+    steps:
+      - run: echo "Running from $(curl -s http://169.254.169.254/latest/meta-data/ami-id)"
