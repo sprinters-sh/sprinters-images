@@ -6,7 +6,7 @@ on:
 jobs:
   image-copy-test:
     runs-on:
-      - sprinters:aws:us-west-2:t3.nano:ubuntu-24.04-minimal
+      - sprinters:aws:us-west-1:t3.nano:ubuntu-24.04-minimal
       - ${{ github.run_id }}-${{ github.run_attempt }}-image-copy-test
 
     steps:
