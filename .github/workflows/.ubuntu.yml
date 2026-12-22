@@ -18,16 +18,59 @@ on:
       instance:
         required: true
         type: string
+      force:
+        required: true
+        type: boolean
+
+env:
+  DOCKERFILE_NAME: images/Dockerfile-ubuntu-${{ inputs.ubuntu-version }}
+  DOCKER_IMAGE: sprinters-images-ubuntu-${{ inputs.ubuntu-version }}${{ inputs.arm64 && '-arm' || '' }}${{ inputs.minimal && '-minimal' || '' }}${{ inputs.slim && '-slim' || '' }}
 
 jobs:
+  # Skips images whose tag already exists with the same runner version. A change to the scripts alone doesn't change
+  # either: rebuild those images by running the workflow by hand with force.
+  check:
+    runs-on:
+      - sprinters:aws:m8id.large:ubuntu-24.04-minimal:spot=rerun
+      - ${{ github.run_id }}-${{ github.run_attempt }}-check
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: check
+        name: Check for an existing image
+        run: |
+          VERSION_ARG=RUNNER_IMAGE_VERSION
+          if [ "${{ inputs.arm64 }}" = "true" ]; then
+            VERSION_ARG=RUNNER_IMAGE_VERSION_ARM64
+          fi
+          VERSION=$(grep "^ARG ${VERSION_ARG}=" "$DOCKERFILE_NAME" | cut -d '=' -f2)
+          RUNNER_VERSION=$(grep "^ARG RUNNER_VERSION=" "$DOCKERFILE_NAME" | cut -d '=' -f2)
+          echo "RUNNER_IMAGE_VERSION: ${VERSION}, RUNNER_VERSION: ${RUNNER_VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+          # Fails if Buildx is missing, instead of rebuilding every image because the inspection below failed
+          docker buildx version
+          EXISTING_RUNNER_VERSION=$(docker buildx imagetools inspect "ghcr.io/sprinters-sh/${DOCKER_IMAGE}:${VERSION}" \
+            --format '{{index .Image.Config.Labels "sh.sprinters.runner.version"}}' || true)
+          if [ "${{ inputs.force }}" != "true" ] && [ "$EXISTING_RUNNER_VERSION" = "$RUNNER_VERSION" ]; then
+            echo "${DOCKER_IMAGE}:${VERSION} already exists with runner ${RUNNER_VERSION}: skipping"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
     runs-on:
       - sprinters:aws:${{ inputs.instance }}:spot=rerun
       - ${{ github.run_id }}-${{ github.run_attempt }}-build-${{ inputs.docker-image }}
 
     env:
-      DOCKERFILE_NAME: images/Dockerfile-ubuntu-${{ inputs.ubuntu-version }}
-      DOCKER_IMAGE: sprinters-images-ubuntu-${{ inputs.ubuntu-version }}${{ inputs.arm64 && '-arm' || '' }}${{ inputs.minimal && '-minimal' || '' }}${{ inputs.slim && '-slim' || '' }}
+      VERSION: ${{ needs.check.outputs.version }}
 
     steps:
       - uses: actions/checkout@v7
@@ -54,16 +97,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract version from Dockerfile
-        run: |
-          VERSION_ARG=RUNNER_IMAGE_VERSION
-          if [ "${{ inputs.arm64 }}" = "true" ]; then
-            VERSION_ARG=RUNNER_IMAGE_VERSION_ARM64
-          fi
-          VERSION=$(grep "^ARG ${VERSION_ARG}=" "$DOCKERFILE_NAME" | cut -d '=' -f2)
-          echo "RUNNER_IMAGE_VERSION: ${VERSION}"
-          echo "VERSION=${VERSION}" >> $GITHUB_ENV
 
       # Should be changed to build, smoke-test, push once this is resolved:
       # https://github.com/docker/build-push-action/issues/1387

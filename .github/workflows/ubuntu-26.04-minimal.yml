@@ -2,6 +2,11 @@ name: ubuntu-26.04-minimal
 
 on:
   workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even if the image already exists with the same runner version
+        type: boolean
+        default: false
   push:
     paths-ignore:
       - .github/workflows/*.yml
@@ -21,3 +26,4 @@ jobs:
       minimal: true
       slim: false
       instance: m8id.large:ubuntu-24.04-minimal
+      force: ${{ inputs.force == true }}

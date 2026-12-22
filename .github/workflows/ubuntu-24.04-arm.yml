@@ -2,6 +2,11 @@ name: ubuntu-24.04-arm
 
 on:
   workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even if the image already exists with the same runner version
+        type: boolean
+        default: false
   push:
     paths-ignore:
       - .github/workflows/*.yml
@@ -21,3 +26,4 @@ jobs:
       minimal: false
       slim: false
       instance: r8gd.xlarge:ubuntu-24.04-arm-minimal:ap-south-1
+      force: ${{ inputs.force == true }}

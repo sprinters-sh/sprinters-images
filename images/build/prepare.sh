@@ -10,6 +10,11 @@ rm runner-image.tar.gz
 
 chmod +x "${SCRIPTS}"/*.sh
 
+# Kotlin releases now also hold native compiler archives, which make the filter of the older install-kotlin.sh match
+# several assets. Applies upstream's fix from its 2026-12-13 images, until all pinned versions include it.
+sed -i 's|contains(\\"kotlin-compiler\\") and endswith(\\".zip\\")|test(\\"/kotlin-compiler-[0-9][0-9.]*zip$\\")|' \
+  "${SCRIPTS}"/install-kotlin.sh
+
 cp -r "${SCRIPTS}"/../helpers ${HELPER_SCRIPT_FOLDER}
 
 upstream configure-apt-mock.sh
