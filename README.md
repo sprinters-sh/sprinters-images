@@ -28,12 +28,9 @@ Sprinters Docker images
 
 #### x64
 - [`ubuntu-22.04`](https://github.com/sprinters-sh/sprinters-images/pkgs/container/sprinters-images-ubuntu-22.04)
-- [`ubuntu-22.04-slim`](https://github.com/sprinters-sh/sprinters-images/pkgs/container/sprinters-images-ubuntu-22.04-slim)
-- [`ubuntu-22.04-minimal`](https://github.com/sprinters-sh/sprinters-images/pkgs/container/sprinters-images-ubuntu-22.04-minimal)
 
 #### arm64
 - [`ubuntu-22.04-arm`](https://github.com/sprinters-sh/sprinters-images/pkgs/container/sprinters-images-ubuntu-22.04-arm)
-- [`ubuntu-22.04-arm-minimal`](https://github.com/sprinters-sh/sprinters-images/pkgs/container/sprinters-images-ubuntu-22.04-arm-minimal)
 
 ## Build structure
 
