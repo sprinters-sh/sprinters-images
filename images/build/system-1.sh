@@ -36,6 +36,9 @@ if [ "$MINIMAL" != "true" ]; then
   # issue (https://github.com/actions/runner-images/issues/14230); that needs network-namespace
   # capabilities our build container doesn't have, and there is no podman network to reload yet anyway.
   sed -i 's,podman network reload --all 2>/dev/null,podman network reload --all 2>/dev/null || true,g' "${SCRIPTS}"/install-container-tools.sh
+  # It also loads its fix of the pasta AppArmor profile into the kernel, which a build container can't do. The fixed
+  # profile is still written to /etc/apparmor.d, from which AppArmor loads it at boot.
+  sed -i 's,apparmor_parser -r -W "$pasta_profile",echo Skipping apparmor_parser #,g' "${SCRIPTS}"/install-container-tools.sh
   upstream install-container-tools.sh
 
   # Make list of extracted sdk archives more specific to prevent accidentally picking up tar.gz files from other tools
