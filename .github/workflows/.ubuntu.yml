@@ -67,7 +67,7 @@ jobs:
     if: needs.check.outputs.build == 'true'
     runs-on:
       - sprinters:aws:${{ inputs.instance }}:spot=rerun
-      - ${{ github.run_id }}-${{ github.run_attempt }}-build-${{ inputs.docker-image }}
+      - ${{ github.run_id }}-${{ github.run_attempt }}-build
 
     env:
       VERSION: ${{ needs.check.outputs.version }}
@@ -98,9 +98,7 @@ jobs:
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Should be changed to build, smoke-test, push once this is resolved:
-      # https://github.com/docker/build-push-action/issues/1387
-      - name: Build and push
+      - name: Build
         uses: docker/build-push-action@v7
         with:
           context: images
@@ -111,7 +109,6 @@ jobs:
             SLIM=${{ inputs.slim }}
           platforms: ${{ inputs.arm64 && 'linux/arm64' || 'linux/amd64' }}
           load: true
-          push: true
           tags: |
             ghcr.io/sprinters-sh/${{ env.DOCKER_IMAGE }}:latest
             ghcr.io/sprinters-sh/${{ env.DOCKER_IMAGE }}:${{ env.VERSION }}
@@ -119,5 +116,23 @@ jobs:
       - name: Smoke test
         env:
           DOCKER_TAG: ghcr.io/sprinters-sh/${{ env.DOCKER_IMAGE }}:${{ env.VERSION }}
-        run: docker run --rm $DOCKER_TAG ./config.sh --version
+        run: tests/smoke.sh "$DOCKER_TAG"
+
+      # Only reuses the build cache: https://docs.docker.com/build/ci/github-actions/test-before-push/
+      - name: Push
+        uses: docker/build-push-action@v7
+        with:
+          context: images
+          file: ${{ env.DOCKERFILE_NAME }}
+          build-args: |
+            RUNNER_IMAGE_VERSION=${{ env.VERSION }}
+            MINIMAL=${{ inputs.minimal }}
+            SLIM=${{ inputs.slim }}
+          platforms: ${{ inputs.arm64 && 'linux/arm64' || 'linux/amd64' }}
+          push: true
+          # Its attestation is published as an additional image for the platform unknown/unknown
+          provenance: false
+          tags: |
+            ghcr.io/sprinters-sh/${{ env.DOCKER_IMAGE }}:latest
+            ghcr.io/sprinters-sh/${{ env.DOCKER_IMAGE }}:${{ env.VERSION }}
 

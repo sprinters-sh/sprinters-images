@@ -43,3 +43,17 @@ assert_ge "the JSON has the total memory" 1 "$(jq '.memory.total_bytes' <<< "$js
 summary=$(/usage.sh summary)
 assert_contains "the summary lists the peaks" "Peak usage: / " "$summary"
 assert_contains "the summary lists separate filesystems" " · /var/lib/docker 0.0/0.1 GiB · RAM " "$summary"
+
+# A full disk, on which the state file can't be written, loses neither the earlier peaks nor the current usage
+mkdir -p /tmp/full
+mount -t tmpfs -o size=1m tmpfs /tmp/full
+sed 's#^readonly state=.*#readonly state=/tmp/full/peak-usage#' /usage.sh > /tmp/usage-full.sh
+chmod +x /tmp/usage-full.sh
+/tmp/usage-full.sh json >/dev/null
+saved=$(cat /tmp/full/peak-usage)
+head -c 2M /dev/zero > /tmp/full/fill 2>/dev/null
+json=$(/tmp/usage-full.sh json)
+assert_eq "the peaks are reported while the disk is full" '["/","/var/lib/docker"]' "$(jq -c '[.disks[].mount]' <<< "$json")"
+assert_eq "the state file is kept while the disk is full" "$saved" "$(cat /tmp/full/peak-usage)"
+assert_eq "no temporary file is left behind" "fill peak-usage" "$(cd /tmp/full && echo *)"
+umount /tmp/full

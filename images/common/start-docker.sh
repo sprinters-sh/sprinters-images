@@ -42,7 +42,8 @@ wait_for_message_and_background() {
             timestamp "'$process_command' failure message detected. Exiting with failure."
             exit 1
         fi
-        if ! kill -0 "$pid" 2>/dev/null; then
+        # Not "kill -0", which also fails without the permission to signal the process, as while sudo switches users
+        if [ ! -d "/proc/$pid" ]; then
             timestamp "'$process_command' died. Exiting with failure."
             exit 1
         fi
@@ -55,7 +56,8 @@ wait_for_message_and_background() {
 }
 
 wait_for_message_and_background "containerd.log" "sudo -n containerd" "containerd successfully booted" "failed to start containerd"
-wait_for_message_and_background "dockerd.log" "sudo -n dockerd -D --containerd /run/containerd/containerd.sock" "API listen on /var/run/docker.sock" "exit status\|failed to start containerd"
+# Not matching "exit status": Docker 29 logs it at startup, when there are no nftables rules of an earlier run to delete
+wait_for_message_and_background "dockerd.log" "sudo -n dockerd -D --containerd /run/containerd/containerd.sock" "API listen on /var/run/docker.sock" "failed to start daemon\|failed to start containerd"
 
 # Ensure Docker can be used without sudo and without CAP_DAC_OVERRIDE
 sudo -n chmod 666 /var/run/docker.sock

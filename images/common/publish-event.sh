@@ -41,7 +41,8 @@ uuid=$(cat /proc/sys/kernel/random/uuid)
 payload="{$event,$hostname,$timestamp,$runner_name,$repository_id,$workflow_run_id,$workflow_run_attempt${extra:+,$extra}}"
 sha256=$(printf "%s" "$payload" | sha256sum | awk '{print $1}')
 
-curl -s -k "$url" --connect-timeout 3 \
+# With a limit on the whole request: the runner only starts, and the job only runs, once their events are sent
+curl -s -k "$url" --connect-timeout 3 --max-time 10 \
   -H "Content-Type: application/json" \
   -H "X-Runner-Delivery: $uuid" \
   -H "X-Runner-Action: event" \

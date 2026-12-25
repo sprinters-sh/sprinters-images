@@ -25,6 +25,8 @@ run_quiet() {
 }
 
 cleanup_and_exit() {
+  # Exiting below would otherwise run this again, and publish the event twice
+  trap - SIGTERM SIGINT EXIT
   timestamp "Shutting down ..."
   /publish-event.sh runner-shutdown
   exit 1

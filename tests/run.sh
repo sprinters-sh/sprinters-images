@@ -17,8 +17,9 @@ fi
 status=0
 for version in "${versions[@]}"; do
   echo "=== Ubuntu $version ==="
+  # SYS_ADMIN lets them mount a small filesystem that they can fill.
   # A small tmpfs at /var/lib/docker gives the usage tests a separate filesystem whose usage they control
-  docker run --rm --tmpfs /var/lib/docker:size=64m -v "$repo:/repo:ro" "ubuntu:$version" bash /repo/tests/in-container.sh \
+  docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined --tmpfs /var/lib/docker:size=64m -v "$repo:/repo:ro" "ubuntu:$version" bash /repo/tests/in-container.sh \
     || status=1
 done
 exit $status

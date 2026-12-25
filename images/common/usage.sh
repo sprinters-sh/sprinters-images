@@ -42,15 +42,22 @@ current() {
        }' /proc/meminfo
 }
 
+# The peaks as of the last sample. Also kept in memory, as they can't be written to the state file while the disk is full.
+merged=""
+
 # Merge the current usage into the peaks in the state file
 sample_once() {
   local tmp
-  tmp=$(mktemp "$state.XXXXXX")
-  { [ -f "$state" ] && cat "$state"; current "$@"; } \
+  merged=$({ [ -f "$state" ] && cat "$state"; [ -n "$merged" ] && printf '%s\n' "$merged"; current "$@"; } \
     | awk '{ if (!($1 in used)) { order[n++] = $1; used[$1] = $2 + 0 } else if ($2 + 0 > used[$1]) used[$1] = $2 + 0
              total[$1] = $3 }
-           END { for (i = 0; i < n; i++) print order[i], used[order[i]], total[order[i]] }' > "$tmp"
-  mv "$tmp" "$state"
+           END { for (i = 0; i < n; i++) print order[i], used[order[i]], total[order[i]] }')
+  tmp=$(mktemp "$state.XXXXXX" 2>/dev/null) || return 0
+  if printf '%s\n' "$merged" 2>/dev/null > "$tmp"; then
+    mv "$tmp" "$state"
+  else
+    rm -f "$tmp"
+  fi
 }
 
 # Take one last sample, so usage since the previous one is counted too, and print the peaks
@@ -58,7 +65,7 @@ peaks() {
   local mounts
   mapfile -t mounts < <(filesystems)
   sample_once "${mounts[@]}"
-  cat "$state"
+  printf '%s\n' "$merged"
 }
 
 case "${1:-}" in
