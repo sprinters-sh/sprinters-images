@@ -55,7 +55,9 @@ wait_for_message_and_background() {
     disown $pid
 }
 
-wait_for_message_and_background "containerd.log" "sudo -n containerd" "containerd successfully booted" "failed to start containerd"
+# Below /var/lib/docker, where dockerd also puts it when it starts containerd itself: the VMs only have a physical directory
+# there, and Docker 29 stores its images and containers in containerd, whose overlays can't be nested in the root overlay
+wait_for_message_and_background "containerd.log" "sudo -n containerd --root /var/lib/docker/containerd/daemon" "containerd successfully booted" "failed to start containerd"
 # Not matching "exit status": Docker 29 logs it at startup, when there are no nftables rules of an earlier run to delete
 wait_for_message_and_background "dockerd.log" "sudo -n dockerd -D --containerd /run/containerd/containerd.sock" "API listen on /var/run/docker.sock" "failed to start daemon\|failed to start containerd"
 
