@@ -25,5 +25,5 @@ jobs:
       arm64: false
       minimal: false
       slim: false
-      instance: m8id.2xlarge:ubuntu-24.04-minimal
+      instance: m8id.2xlarge:ubuntu-26.04-minimal
       force: ${{ inputs.force == true }}

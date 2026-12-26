@@ -31,7 +31,7 @@ jobs:
   # either: rebuild those images by running the workflow by hand with force.
   check:
     runs-on:
-      - sprinters:aws:m8id.large:ubuntu-24.04-minimal:spot=rerun
+      - sprinters:aws:m8id.large:ubuntu-26.04-minimal:spot=rerun
       - ${{ github.run_id }}-${{ github.run_attempt }}-check
     outputs:
       build: ${{ steps.check.outputs.build }}

@@ -11,7 +11,7 @@ on:
 jobs:
   tests:
     runs-on:
-      - sprinters:aws:m8id.large:ubuntu-24.04-minimal:spot=rerun
+      - sprinters:aws:m8id.large:ubuntu-26.04-minimal:spot=rerun
       - ${{ github.run_id }}-${{ github.run_attempt }}-tests
 
     steps:
