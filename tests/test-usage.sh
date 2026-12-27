@@ -117,4 +117,7 @@ echo "oom_kill 3" > /tmp/vmstat
 assert_eq "processes killed before the job don't count" "0" "$(jq .oom_kills <<< "{$(/tmp/usage-oom.sh event)}")"
 echo "oom_kill 5" > /tmp/vmstat
 assert_eq "processes killed during the job count" "2" "$(jq .oom_kills <<< "{$(/tmp/usage-oom.sh event)}")"
+echo 'x[$(touch /tmp/injected)]' > /dev/shm/sprinters-oom-kills
+assert_eq "an invalid number is ignored" "false" "$(jq 'has("oom_kills")' <<< "{$(/tmp/usage-oom.sh event)}")"
+assert_eq "commands in the number aren't run" "false" "$([ -e /tmp/injected ] && echo true || echo false)"
 rm -f "$cpu_state" /dev/shm/sprinters-oom-kills

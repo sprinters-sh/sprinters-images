@@ -169,7 +169,8 @@ case "${1:-}" in
     cpu_usage=$("$0" cpu-json)
     [ -z "$cpu_usage" ] || members="$members,\"cpu_usage\":$cpu_usage"
     oom_kills_before=$(cat "$oom_state" 2>/dev/null)
-    [ -z "$oom_kills_before" ] || members="$members,\"oom_kills\":$(($(oom_kills) - oom_kills_before))"
+    # Only a number, as the shell would run commands in anything else, and every user can write to /dev/shm
+    [[ ! "$oom_kills_before" =~ ^[0-9]+$ ]] || members="$members,\"oom_kills\":$(($(oom_kills) - oom_kills_before))"
     echo "$members"
     ;;
   summary)
