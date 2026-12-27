@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tracks the peak disk, memory and swap usage of the job running in this container.
+# Tracks the peak disk, memory and swap usage, and the CPU utilization, of the job running in this container.
 #
 # Each container runs a single job, so sampling for the container's lifetime covers the job. The usage left at the
 # end of a job misses the peak (temporary files, Docker build layers, ...), which is what the instance must be sized
@@ -7,14 +7,22 @@
 #
 # Usage:
 #   usage.sh sample   Sample forever (started in the background by entrypoint.sh)
+#   usage.sh start    Mark the start of the job, from which CPU utilization is measured
 #   usage.sh report   Print the peaks as text
 #   usage.sh json     Print the peaks as a JSON object
+#   usage.sh cpu-json Print the CPU utilization as a JSON object, or nothing if the start wasn't marked
 #   usage.sh summary  Print the peaks as a compact Markdown fragment
 #
 # The peaks are kept in a state file with one line per resource: <name> <peak used bytes> <total bytes>
 # Disks are named after their mount point; memory and swap are named "RAM" and "Swap".
+#
+# The CPU utilization is kept in its own state file, as a single line:
+#   <uptime> <busy ticks> <total ticks> <seconds at 0%> <seconds at 5%> ... <seconds at 100%>
+# The percentages are of all vCPUs together. Unlike a peak, time must not be added twice, so once the job has started
+# only the sampler writes this file.
 
 readonly state=/tmp/sprinters-peak-usage
+readonly cpu_state=/tmp/sprinters-cpu-usage
 readonly interval=${SPRINTERS_USAGE_SAMPLE_INTERVAL:-5}
 
 # The distinct filesystems a job writes to: the root, every disk mounted into the container (except the files Docker
@@ -42,22 +50,27 @@ current() {
        }' /proc/meminfo
 }
 
+# Replace a state file as a whole, or keep the previous one if the disk is full: save <file> <content>
+save() {
+  local tmp
+  tmp=$(mktemp "$1.XXXXXX" 2>/dev/null) || return 0
+  if printf '%s\n' "$2" 2>/dev/null > "$tmp"; then
+    mv "$tmp" "$1"
+  else
+    rm -f "$tmp"
+  fi
+}
+
 # The peaks as of the last sample. Also kept in memory, as they can't be written to the state file while the disk is full.
 merged=""
 
 # Merge the current usage into the peaks in the state file
 sample_once() {
-  local tmp
   merged=$({ [ -f "$state" ] && cat "$state"; [ -n "$merged" ] && printf '%s\n' "$merged"; current "$@"; } \
     | awk '{ if (!($1 in used)) { order[n++] = $1; used[$1] = $2 + 0 } else if ($2 + 0 > used[$1]) used[$1] = $2 + 0
              total[$1] = $3 }
            END { for (i = 0; i < n; i++) print order[i], used[order[i]], total[order[i]] }')
-  tmp=$(mktemp "$state.XXXXXX" 2>/dev/null) || return 0
-  if printf '%s\n' "$merged" 2>/dev/null > "$tmp"; then
-    mv "$tmp" "$state"
-  else
-    rm -f "$tmp"
-  fi
+  save "$state" "$merged"
 }
 
 # Take one last sample, so usage since the previous one is counted too, and print the peaks
@@ -68,13 +81,53 @@ peaks() {
   printf '%s\n' "$merged"
 }
 
+# Print the CPU time since boot: <uptime> <busy ticks> <total ticks>
+# Waiting for the disk (iowait) isn't busy, as fewer vCPUs wouldn't slow it down. Time taken by the hypervisor (steal)
+# is, as the job had work to do. Guest time is already part of the user time.
+cpu_counters() {
+  awk 'NR == 1 { uptime = $1; next }
+       $1 == "cpu" { busy = $2 + $3 + $4 + $7 + $8 + $9
+                     printf "%.2f %.0f %.0f\n", uptime, busy, busy + $5 + $6
+                     exit }' /proc/uptime /proc/stat
+}
+
+# Print the given CPU state with the time since then added at its utilization, rounded to 5%
+cpu_add() {
+  { printf '%s\n' "$1"; cpu_counters; } | awk '
+    NR == 1 { line = $0; uptime = $1; busy = $2; total = $3; for (i = 0; i <= 20; i++) seconds[i] = $(i + 4); next }
+    $3 > total {
+      step = int(20 * ($2 - busy) / ($3 - total) + 0.5)
+      if (step < 0) step = 0
+      if (step > 20) step = 20
+      seconds[step] += $1 - uptime
+      line = $0
+      for (i = 0; i <= 20; i++) line = line sprintf(" %.2f", seconds[i])
+    }
+    END { print line }'
+}
+
+# The CPU state as of the last sample, kept in memory for the same reason as the peaks
+cpu=""
+
+# Add the time since the last sample to the CPU state, once the job has started
+sample_cpu() {
+  [ -n "$cpu" ] || cpu=$(cat "$cpu_state" 2>/dev/null)
+  [ -n "$cpu" ] || return 0
+  cpu=$(cpu_add "$cpu")
+  save "$cpu_state" "$cpu"
+}
+
 case "${1:-}" in
   sample)
     mapfile -t mounts < <(filesystems)
     while true; do
       sample_once "${mounts[@]}"
+      sample_cpu
       sleep "$interval"
     done
+    ;;
+  start)
+    save "$cpu_state" "$(cpu_counters)$(printf ' 0%.0s' {0..20})"
     ;;
   report)
     echo "Peak usage"
@@ -93,12 +146,18 @@ case "${1:-}" in
         print "{" out "}"
       }'
     ;;
+  cpu-json)
+    cpu=$(cat "$cpu_state" 2>/dev/null)
+    [ -n "$cpu" ] || exit 0
+    cpu_add "$cpu" | awk '{ for (i = 4; i <= NF; i++) out = out (i > 4 ? "," : "") sprintf("%.0f", $i)
+                            print "{\"seconds_by_utilization_percent\":[" out "]}" }'
+    ;;
   summary)
     peaks | awk '{ parts = parts (parts ? " · " : "") sprintf("%s %.1f/%.1f GiB", $1, $2 / 1024^3, $3 / 1024^3) }
                  END { print "Peak usage: " parts }'
     ;;
   *)
-    echo "Usage: $0 sample|report|json|summary" >&2
+    echo "Usage: $0 sample|start|report|json|cpu-json|summary" >&2
     exit 1
     ;;
 esac

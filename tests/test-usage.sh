@@ -57,3 +57,52 @@ assert_eq "the peaks are reported while the disk is full" '["/","/var/lib/docker
 assert_eq "the state file is kept while the disk is full" "$saved" "$(cat /tmp/full/peak-usage)"
 assert_eq "no temporary file is left behind" "fill peak-usage" "$(cd /tmp/full && echo *)"
 umount /tmp/full
+
+# CPU utilization, with CPU counters the test controls
+readonly cpu_state=/tmp/sprinters-cpu-usage
+sed 's#/proc/uptime /proc/stat#/tmp/uptime /tmp/stat#' /usage.sh > /tmp/usage-cpu.sh
+chmod +x /tmp/usage-cpu.sh
+
+# counters <uptime> <user> <system> <idle> <iowait> <steal>
+counters() {
+  echo "$1 0" > /tmp/uptime
+  printf 'cpu  %s 0 %s %s %s 0 0 %s 0 0\ncpu0 1 1 1 1 1 1 1 1 1 1\n' "$2" "$3" "$4" "$5" "$6" > /tmp/stat
+}
+# seconds: the non-zero entries, as <percent>:<seconds>
+seconds() {
+  /tmp/usage-cpu.sh cpu-json | jq -r '.seconds_by_utilization_percent | to_entries | map(select(.value > 0) | "\(.key * 5):\(.value)") | join(" ")'
+}
+
+rm -f "$cpu_state"
+assert_eq "no CPU usage is printed before the job starts" "" "$(/usage.sh cpu-json)"
+
+# The counters start above 2^31, which mawk must not print in scientific notation
+counters 1000.50 3000000000 0 5000000000 0 0
+/tmp/usage-cpu.sh start
+json=$(/tmp/usage-cpu.sh cpu-json)
+assert_json "the CPU JSON is valid" "$json"
+assert_eq "the CPU JSON has an entry for every 5%" "21" "$(jq '.seconds_by_utilization_percent | length' <<< "$json")"
+assert_eq "no time has passed at the start" "" "$(seconds)"
+
+counters 1010.50 3000001000 1000 5000001000 1000 0
+assert_eq "user and system time are busy, idle and iowait aren't" "50:10" "$(seconds)"
+assert_eq "printing the CPU usage doesn't count time twice" "50:10" "$(seconds)"
+
+counters 1010.50 3000000000 0 5000000000 0 4000
+assert_eq "steal is busy" "100:10" "$(seconds)"
+
+# The sampler adds up the time of each sample
+counters 1000.50 3000000000 0 5000000000 0 0
+/tmp/usage-cpu.sh start
+SPRINTERS_USAGE_SAMPLE_INTERVAL=1 /tmp/usage-cpu.sh sample &
+sampler=$!
+sleep 2
+counters 1010.50 3000004000 0 5000000000 0 0
+sleep 3
+counters 1030.50 3000004400 0 5000007600 0 0
+sleep 3
+kill "$sampler"
+wait "$sampler" 2>/dev/null
+counters 1035.50 3000004400 0 5000009600 0 0
+assert_eq "the time is added up by utilization, up to now" "0:5 5:20 100:10" "$(seconds)"
+rm -f "$cpu_state"

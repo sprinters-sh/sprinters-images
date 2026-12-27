@@ -12,6 +12,15 @@ payload=$(cat "$CURL_PAYLOAD")
 assert_json "the event payload is valid JSON" "$payload"
 assert_eq "the event is job-completed" "job-completed" "$(jq -r .event <<< "$payload")"
 assert_ge "the event has the peak usage" 1 "$(jq '.peak_usage.memory.total_bytes' <<< "$payload")"
+assert_eq "the event has no CPU usage without a job start" "false" "$(jq 'has("cpu_usage")' <<< "$payload")"
+
+/usage.sh start
+/job-completed.sh >/dev/null
+payload=$(cat "$CURL_PAYLOAD")
+assert_json "the event payload with the CPU usage is valid JSON" "$payload"
+assert_eq "the event has the CPU usage" "21" "$(jq '.cpu_usage.seconds_by_utilization_percent | length' <<< "$payload")"
+assert_eq "the event still has the peak usage" "true" "$(jq 'has("peak_usage")' <<< "$payload")"
+rm -f /tmp/sprinters-cpu-usage
 
 GITHUB_STEP_SUMMARY=/tmp/step_summary SPRINTERS_JOB_SUMMARY=true /job-completed.sh >/dev/null
 summary=$(cat /tmp/step_summary)

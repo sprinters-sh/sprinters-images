@@ -1,5 +1,6 @@
 #!/bin/bash
 
+/usage.sh start
 /publish-event.sh job-started
 
 # shellcheck disable=SC2155
