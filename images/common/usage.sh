@@ -1,5 +1,6 @@
 #!/bin/bash
-# Tracks the peak disk, memory and swap usage, and the CPU utilization, of the job running in this container.
+# Tracks the peak disk, memory and swap usage, the CPU utilization and the processes killed for lack of memory of the
+# job running in this container.
 #
 # Each container runs a single job, so sampling for the container's lifetime covers the job. The usage left at the
 # end of a job misses the peak (temporary files, Docker build layers, ...), which is what the instance must be sized
@@ -7,10 +8,11 @@
 #
 # Usage:
 #   usage.sh sample   Sample forever (started in the background by entrypoint.sh)
-#   usage.sh start    Mark the start of the job, from which CPU utilization is measured
+#   usage.sh start    Mark the start of the job, from which CPU utilization and killed processes are measured
 #   usage.sh report   Print the peaks as text
 #   usage.sh json     Print the peaks as a JSON object
 #   usage.sh cpu-json Print the CPU utilization as a JSON object, or nothing if the start wasn't marked
+#   usage.sh event    Print everything as the JSON members to send with an event
 #   usage.sh summary  Print the peaks as a compact Markdown fragment
 #
 # The peaks are kept in a state file with one line per resource: <name> <peak used bytes> <total bytes>
@@ -20,9 +22,12 @@
 #   <uptime> <busy ticks> <total ticks> <seconds at 0%> <seconds at 5%> ... <seconds at 100%>
 # The percentages are of all vCPUs together. Unlike a peak, time must not be added twice, so once the job has started
 # only the sampler writes this file.
+#
+# The state files are kept in memory, so that they can still be written when the job has filled up the disk.
 
-readonly state=/tmp/sprinters-peak-usage
-readonly cpu_state=/tmp/sprinters-cpu-usage
+readonly state=/dev/shm/sprinters-peak-usage
+readonly cpu_state=/dev/shm/sprinters-cpu-usage
+readonly oom_state=/dev/shm/sprinters-oom-kills # The number of processes killed before the job
 readonly interval=${SPRINTERS_USAGE_SAMPLE_INTERVAL:-5}
 
 # The distinct filesystems a job writes to: the root, every disk mounted into the container (except the files Docker
@@ -50,7 +55,7 @@ current() {
        }' /proc/meminfo
 }
 
-# Replace a state file as a whole, or keep the previous one if the disk is full: save <file> <content>
+# Replace a state file as a whole, or keep the previous one if there is no space left: save <file> <content>
 save() {
   local tmp
   tmp=$(mktemp "$1.XXXXXX" 2>/dev/null) || return 0
@@ -61,7 +66,7 @@ save() {
   fi
 }
 
-# The peaks as of the last sample. Also kept in memory, as they can't be written to the state file while the disk is full.
+# The peaks as of the last sample. Also kept in this process, in case they can't be written to the state file.
 merged=""
 
 # Merge the current usage into the peaks in the state file
@@ -106,7 +111,7 @@ cpu_add() {
     END { print line }'
 }
 
-# The CPU state as of the last sample, kept in memory for the same reason as the peaks
+# The CPU state as of the last sample, kept in this process for the same reason as the peaks
 cpu=""
 
 # Add the time since the last sample to the CPU state, once the job has started
@@ -115,6 +120,12 @@ sample_cpu() {
   [ -n "$cpu" ] || return 0
   cpu=$(cpu_add "$cpu")
   save "$cpu_state" "$cpu"
+}
+
+# Print how many processes the kernel killed for lack of memory since boot, including those in containers exceeding their
+# own memory limit
+oom_kills() {
+  awk '$1 == "oom_kill" { print $2 }' /proc/vmstat
 }
 
 case "${1:-}" in
@@ -128,6 +139,7 @@ case "${1:-}" in
     ;;
   start)
     save "$cpu_state" "$(cpu_counters)$(printf ' 0%.0s' {0..20})"
+    save "$oom_state" "$(oom_kills)"
     ;;
   report)
     echo "Peak usage"
@@ -152,12 +164,20 @@ case "${1:-}" in
     cpu_add "$cpu" | awk '{ for (i = 4; i <= NF; i++) out = out (i > 4 ? "," : "") sprintf("%.0f", $i)
                             print "{\"seconds_by_utilization_percent\":[" out "]}" }'
     ;;
+  event)
+    members="\"peak_usage\":$("$0" json)"
+    cpu_usage=$("$0" cpu-json)
+    [ -z "$cpu_usage" ] || members="$members,\"cpu_usage\":$cpu_usage"
+    oom_kills_before=$(cat "$oom_state" 2>/dev/null)
+    [ -z "$oom_kills_before" ] || members="$members,\"oom_kills\":$(($(oom_kills) - oom_kills_before))"
+    echo "$members"
+    ;;
   summary)
     peaks | awk '{ parts = parts (parts ? " · " : "") sprintf("%s %.1f/%.1f GiB", $1, $2 / 1024^3, $3 / 1024^3) }
                  END { print "Peak usage: " parts }'
     ;;
   *)
-    echo "Usage: $0 sample|start|report|json|cpu-json|summary" >&2
+    echo "Usage: $0 sample|start|report|json|cpu-json|event|summary" >&2
     exit 1
     ;;
 esac

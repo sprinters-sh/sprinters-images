@@ -20,7 +20,8 @@ payload=$(cat "$CURL_PAYLOAD")
 assert_json "the event payload with the CPU usage is valid JSON" "$payload"
 assert_eq "the event has the CPU usage" "21" "$(jq '.cpu_usage.seconds_by_utilization_percent | length' <<< "$payload")"
 assert_eq "the event still has the peak usage" "true" "$(jq 'has("peak_usage")' <<< "$payload")"
-rm -f /tmp/sprinters-cpu-usage
+assert_eq "the event has the killed processes" "0" "$(jq '.oom_kills' <<< "$payload")"
+rm -f /dev/shm/sprinters-cpu-usage /dev/shm/sprinters-oom-kills
 
 GITHUB_STEP_SUMMARY=/tmp/step_summary SPRINTERS_JOB_SUMMARY=true /job-completed.sh >/dev/null
 summary=$(cat /tmp/step_summary)

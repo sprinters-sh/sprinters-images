@@ -20,3 +20,40 @@ SPRINTERS_RUNNER_WEBHOOK=http://webhook /publish-event.sh job-completed '"peak_u
 payload=$(cat "$CURL_PAYLOAD")
 assert_json "the payload with extra members is valid JSON" "$payload"
 assert_eq "the payload has the extra members" '{"disks":[]}' "$(jq -c .peak_usage <<< "$payload")"
+
+# With the real curl, and a server that hangs on the first request, like connections do while Sprinters is deployed
+cat > /tmp/server.pl <<'EOF'
+use IO::Socket::INET;
+my $server = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => 8099, Listen => 5, ReuseAddr => 1) or die;
+my $hanging = $server->accept();
+my $client = $server->accept();
+my $length = 0;
+while (my $line = <$client>) { $length = $1 if $line =~ /^Content-Length: (\d+)/i; last if $line eq "\r\n"; }
+read($client, my $body, $length);
+open(my $file, ">", "/tmp/received"); print $file $body; close($file);
+print $client "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+EOF
+# publish <event>: publish to the server with the real curl
+publish() {
+  PATH=/usr/bin:/bin SPRINTERS_RUNNER_WEBHOOK=http://127.0.0.1:8099 /publish-event.sh "$1"
+}
+
+perl /tmp/server.pl &
+server=$!
+sleep 1
+publish runner-shutdown >/dev/null
+assert_eq "an event is sent again when the request hangs" "runner-shutdown" "$(jq -r .event /tmp/received 2>/dev/null)"
+wait "$server" 2>/dev/null
+
+rm -f /tmp/received
+(sleep 3; exec perl -e 's/^my \$hanging.*\n//m, eval $_ for do { local (@ARGV, $/) = "/tmp/server.pl"; <> }') &
+server=$!
+publish job-completed >/dev/null
+assert_eq "an event is sent again when the connection is refused" "job-completed" "$(jq -r .event /tmp/received 2>/dev/null)"
+wait "$server" 2>/dev/null
+
+started=$SECONDS
+output=$(publish job-started)
+elapsed=$((SECONDS - started))
+assert_contains "giving up is reported" "event publishing failed" "$output"
+assert_eq "it gives up after about 10 seconds" "true" "$([ "$elapsed" -ge 8 ] && [ "$elapsed" -le 11 ] && echo true || echo "${elapsed}s")"

@@ -1,7 +1,7 @@
 #!/bin/bash
 # usage.sh: peak tracking, and the report, JSON and summary formats
 
-readonly usage_state=/tmp/sprinters-peak-usage
+readonly usage_state=/dev/shm/sprinters-peak-usage
 
 # Regression: under mawk, a resource whose first sample was 0 never got a peak, which shifted its total into the
 # peak column when the state file was read back
@@ -59,7 +59,7 @@ assert_eq "no temporary file is left behind" "fill peak-usage" "$(cd /tmp/full &
 umount /tmp/full
 
 # CPU utilization, with CPU counters the test controls
-readonly cpu_state=/tmp/sprinters-cpu-usage
+readonly cpu_state=/dev/shm/sprinters-cpu-usage
 sed 's#/proc/uptime /proc/stat#/tmp/uptime /tmp/stat#' /usage.sh > /tmp/usage-cpu.sh
 chmod +x /tmp/usage-cpu.sh
 
@@ -106,3 +106,15 @@ wait "$sampler" 2>/dev/null
 counters 1035.50 3000004400 0 5000009600 0 0
 assert_eq "the time is added up by utilization, up to now" "0:5 5:20 100:10" "$(seconds)"
 rm -f "$cpu_state"
+
+# Processes killed for lack of memory, with a counter the test controls
+sed 's#/proc/vmstat#/tmp/vmstat#; s#"$0"#/usage.sh#' /usage.sh > /tmp/usage-oom.sh
+chmod +x /tmp/usage-oom.sh
+rm -f /dev/shm/sprinters-oom-kills
+assert_eq "no killed processes are reported before the job starts" "false" "$(jq 'has("oom_kills")' <<< "{$(/tmp/usage-oom.sh event)}")"
+echo "oom_kill 3" > /tmp/vmstat
+/tmp/usage-oom.sh start
+assert_eq "processes killed before the job don't count" "0" "$(jq .oom_kills <<< "{$(/tmp/usage-oom.sh event)}")"
+echo "oom_kill 5" > /tmp/vmstat
+assert_eq "processes killed during the job count" "2" "$(jq .oom_kills <<< "{$(/tmp/usage-oom.sh event)}")"
+rm -f "$cpu_state" /dev/shm/sprinters-oom-kills

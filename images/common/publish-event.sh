@@ -41,8 +41,10 @@ uuid=$(cat /proc/sys/kernel/random/uuid)
 payload="{$event,$hostname,$timestamp,$runner_name,$repository_id,$workflow_run_id,$workflow_run_attempt${extra:+,$extra}}"
 sha256=$(printf "%s" "$payload" | sha256sum | awk '{print $1}')
 
-# With a limit on the whole request: the runner only starts, and the job only runs, once their events are sent
-curl -s -k "$url" --connect-timeout 3 --max-time 10 \
+# With retries, as Sprinters can be unreachable for a moment while it is deployed. It ignores events it gets twice.
+# With a limit on all attempts together: the runner only starts, and the job only runs, once their events are sent, and
+# an instance that is terminated only has about 10 seconds left.
+timeout 10 curl -s -k "$url" --max-time 3 --retry 9 --retry-delay 1 --retry-all-errors \
   -H "Content-Type: application/json" \
   -H "X-Runner-Delivery: $uuid" \
   -H "X-Runner-Action: event" \

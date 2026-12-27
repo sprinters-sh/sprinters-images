@@ -28,7 +28,9 @@ cleanup_and_exit() {
   # Exiting below would otherwise run this again, and publish the event twice
   trap - SIGTERM SIGINT EXIT
   timestamp "Shutting down ..."
-  /publish-event.sh runner-shutdown
+  # With the usage, as job-completed is never published when the runner crashes, e.g. because the disk is full.
+  # With a time limit, as Sprinters reruns jobs of reclaimed spot instances once it gets this event.
+  /publish-event.sh runner-shutdown "$(timeout 3 /usage.sh event)"
   exit 1
 }
 trap cleanup_and_exit SIGTERM SIGINT EXIT

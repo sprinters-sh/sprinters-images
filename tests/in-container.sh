@@ -5,8 +5,8 @@ set -uo pipefail
 readonly repo=/repo
 
 export DEBIAN_FRONTEND=noninteractive
-if ! { apt-get update -qq && apt-get install -y -qq jq; } >/dev/null 2>&1; then
-  echo "Failed to install jq"
+if ! { apt-get update -qq && apt-get install -y -qq jq curl; } >/dev/null 2>&1; then
+  echo "Failed to install jq and curl"
   exit 1
 fi
 for script in "$repo"/images/common/*.sh; do
