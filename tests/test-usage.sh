@@ -17,18 +17,20 @@ chmod +x /tmp/usage-disk.sh
 rm -f "$usage_state"
 /tmp/usage-disk.sh report >/dev/null
 assert_eq "an empty filesystem is sampled as 0 used" "/var/lib/docker 0 67108864" \
-  "$(grep '^/var/lib/docker ' "$usage_state")"
+  "$(grep '^/var/lib/docker ' "$usage_state" | cut -d ' ' -f 1-3)"
 /tmp/usage-disk.sh report >/dev/null
 assert_eq "an empty filesystem stays at 0 used on later samples" "/var/lib/docker 0 67108864" \
-  "$(grep '^/var/lib/docker ' "$usage_state")"
+  "$(grep '^/var/lib/docker ' "$usage_state" | cut -d ' ' -f 1-3)"
 
 # The peak is kept after the usage goes back down
 rm -f "$usage_state"
 SPRINTERS_USAGE_SAMPLE_INTERVAL=1 /tmp/usage-disk.sh sample &
 sampler=$!
 sleep 2
+peak_from=$(date +%s)
 head -c 32M /dev/zero > /var/lib/docker/peak
 sleep 3
+peak_until=$(date +%s)
 rm /var/lib/docker/peak
 sleep 2
 kill "$sampler"
@@ -38,7 +40,7 @@ assert_ge "the peak includes the deleted file" 33554432 "$(awk '$1 == "/var/lib/
 
 report=$(/tmp/usage-disk.sh report)
 assert_contains "the report has a header" "Peak usage" "$report"
-assert_contains "the report lists the disk" "/var/lib/docker :    0.0 of    0.1 GiB" "$report"
+assert_contains "the report lists the disk" "/var/lib/docker :    0.0 of    0.1 GiB ( 50%) at $(date -u -d "@$(awk '$1 == "/var/lib/docker" { print $4 }' "$usage_state")" +%T) UTC" "$report"
 assert_contains "the report lists memory" "RAM             :" "$report"
 
 json=$(/tmp/usage-disk.sh json)
@@ -46,6 +48,9 @@ assert_json "the JSON is valid" "$json"
 assert_eq "the JSON lists the disk" '["/var/lib/docker"]' "$(jq -c '[.disks[].mount]' <<< "$json")"
 assert_ge "the JSON has the peak in bytes" 33554432 \
   "$(jq '.disks[] | select(.mount == "/var/lib/docker") | .used_bytes' <<< "$json")"
+peak_at=$(jq '.disks[0].peak_at' <<< "$json")
+assert_ge "the peak has the time it was reached" "$peak_from" "$peak_at"
+assert_ge "the time of the peak isn't that of a later sample" "$peak_at" "$peak_until"
 assert_ge "the JSON has the total memory" 1 "$(jq '.memory.total_bytes' <<< "$json")"
 
 summary=$(/tmp/usage-disk.sh summary)
@@ -129,3 +134,46 @@ echo 'x[$(touch /tmp/injected)]' > /dev/shm/sprinters-oom-kills
 assert_eq "an invalid number is ignored" "false" "$(jq 'has("oom_kills")' <<< "{$(/tmp/usage-oom.sh event)}")"
 assert_eq "commands in the number aren't run" "false" "$([ -e /tmp/injected ] && echo true || echo false)"
 rm -f "$cpu_state" /dev/shm/sprinters-oom-kills
+
+# Which processes were killed, with a kernel log the test controls
+readonly oom_log=/dev/shm/sprinters-oom-log
+sed 's#/proc/vmstat#/tmp/vmstat#; s#"$0"#/usage.sh#; s#then dmesg;#then cat /tmp/kmsg;#; s#/proc/uptime -$#/tmp/uptime -#' \
+  /usage.sh > /tmp/usage-oom.sh
+killed() { jq -c .oom_killed <<< "{$(/tmp/usage-oom.sh event)}"; }
+rm -f "$oom_log"
+now=$(date +%s)
+echo "1000.00 0" > /tmp/uptime
+echo "[   10.000001] Out of memory: Killed process 7 (before) total-vm:9kB, anon-rss:1kB, file-rss:0kB" > /tmp/kmsg
+echo "oom_kill 1" > /tmp/vmstat
+/tmp/usage-oom.sh start
+assert_eq "no processes are listed if none was killed" "null" "$(killed)"
+
+cat > /tmp/kmsg <<'EOF'
+[   10.000001] Out of memory: Killed process 7 (before) total-vm:9kB, anon-rss:1kB, file-rss:0kB
+[  900.100000] oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),task=java,pid=815,uid=1001
+[  900.200000] Out of memory: Killed process 815 (java) total-vm:6291456kB, anon-rss:2202010kB, file-rss:0kB, shmem-rss:0kB, UID:1001 pgtables:9kB oom_score_adj:0
+[  990.500000][  T123] Memory cgroup out of memory: Killed process 99 (a "b" \ (c)) total-vm:31680kB, anon-rss:30080kB, file-rss:852kB
+EOF
+echo "oom_kill 3" > /tmp/vmstat
+json=$(killed)
+assert_eq "the processes killed during the job are listed" \
+  '[["java",2254858240,false],["a _b_ _ (c)",30801920,true]]' "$(jq -c 'map([.name, .memory_bytes, .container_limit])' <<< "$json")"
+at=$(jq '.[0].at' <<< "$json")
+assert_ge "with the time they were killed" "$((now - 100))" "$at"
+assert_ge "and not later" "$at" "$((now - 95))"
+
+# The sampler remembers them once the kernel's log has overwritten them
+SPRINTERS_USAGE_SAMPLE_INTERVAL=1 /tmp/usage-oom.sh sample &
+sampler=$!
+sleep 2
+kill "$sampler"
+wait "$sampler" 2>/dev/null
+for i in 1 2 3 4 5; do
+  echo "[  995.00000$i] Out of memory: Killed process 1 (later$i) total-vm:9kB, anon-rss:1kB, file-rss:0kB"
+done > /tmp/kmsg
+echo "oom_kill 8" > /tmp/vmstat
+assert_eq "the first 5 processes are listed" '["java","a _b_ _ (c)","later1","later2","later3"]' "$(killed | jq -c 'map(.name)')"
+
+echo '999.0 1 instance x"}],"injected":[{"' >> "$oom_log"
+assert_eq "invalid lines are ignored" "false" "$(jq 'has("injected")' <<< "{$(/tmp/usage-oom.sh event)}")"
+rm -f "$cpu_state" "$oom_log" /dev/shm/sprinters-oom-kills

@@ -15,7 +15,8 @@
 #   usage.sh event    Print everything as the JSON members to send with an event
 #   usage.sh summary  Print the peaks as a compact Markdown fragment
 #
-# The peaks are kept in a state file with one line per resource: <name> <peak used bytes> <total bytes>
+# The peaks are kept in a state file with one line per resource:
+#   <name> <peak used bytes> <total bytes> <when the peak was first reached, as Unix time>
 # Disks are named after their mount point; memory and swap are named "RAM" and "Swap".
 #
 # The CPU utilization is kept in its own state file, as a single line:
@@ -23,11 +24,17 @@
 # The percentages are of all vCPUs together. Unlike a peak, time must not be added twice, so once the job has started
 # only the sampler writes this file.
 #
+# The processes killed for lack of memory are kept in another one, as the kernel's log is so small that a few more kills
+# overwrite the first. One line per process, with the memory it used and whose limit was reached:
+#   <seconds since boot> <bytes> <instance|container> <name>
+#
 # The state files are kept in memory, so that they can still be written when the job has filled up the disk.
 
 readonly state=/dev/shm/sprinters-peak-usage
 readonly cpu_state=/dev/shm/sprinters-cpu-usage
 readonly oom_state=/dev/shm/sprinters-oom-kills # The number of processes killed before the job
+readonly oom_log_state=/dev/shm/sprinters-oom-log
+readonly max_oom_killed=5
 # The only disk a job writes to: the VM's writable layer of the root overlay and its physical directories, such as
 # /var/lib/docker, are folders on the same disk
 readonly disk=/
@@ -59,10 +66,13 @@ merged=""
 
 # Merge the current usage into the peaks in the state file
 sample_once() {
-  merged=$({ [ -f "$state" ] && cat "$state"; [ -n "$merged" ] && printf '%s\n' "$merged"; current; } \
-    | awk '{ if (!($1 in used)) { order[n++] = $1; used[$1] = $2 + 0 } else if ($2 + 0 > used[$1]) used[$1] = $2 + 0
+  local now
+  now=$(date +%s)
+  merged=$({ [ -f "$state" ] && cat "$state"; [ -n "$merged" ] && printf '%s\n' "$merged"; current | sed "s/\$/ $now/"; } \
+    | awk '{ if (!($1 in used)) order[n++] = $1
+             if (!($1 in used) || $2 + 0 > used[$1]) { used[$1] = $2 + 0; at[$1] = $4 }
              total[$1] = $3 }
-           END { for (i = 0; i < n; i++) print order[i], used[order[i]], total[order[i]] }')
+           END { for (i = 0; i < n; i++) print order[i], used[order[i]], total[order[i]], at[order[i]] }')
   save "$state" "$merged"
 }
 
@@ -114,11 +124,57 @@ oom_kills() {
   awk '$1 == "oom_kill" { print $2 }' /proc/vmstat
 }
 
+# Only root can read it
+kernel_log() {
+  if [ "$(id -u)" = 0 ]; then dmesg; else sudo -n dmesg; fi
+}
+
+# Print the processes killed for lack of memory, oldest first, as in their state file
+oom_log() {
+  { cat "$oom_log_state" 2>/dev/null
+    # Names are chosen by the job, so keep only characters that need no escaping in JSON
+    kernel_log 2>/dev/null | awk '
+      match($0, /Killed process [0-9]+ \(.*\) total-vm:[0-9]+kB, anon-rss:[0-9]+kB/) {
+        process = substr($0, RSTART, RLENGTH)
+        uptime = $0; sub(/^\[ */, "", uptime); sub(/\].*/, "", uptime)
+        rss = process; sub(/.*anon-rss:/, "", rss)
+        name = process; sub(/^Killed process [0-9]+ \(/, "", name); sub(/\) total-vm:[^)]*$/, "", name)
+        gsub(/[^A-Za-z0-9 ._:\/+@#()-]/, "_", name)
+        limit = index($0, "Memory cgroup out of memory") ? "container" : "instance"
+        printf "%s %.0f %s %s\n", uptime, rss * 1024, limit, name
+      }'
+  } | sort -u | sort -s -n -k 1,1
+}
+
+oom_kills_seen=0
+
+# Remember the processes killed since the last sample
+sample_oom() {
+  local kills
+  kills=$(oom_kills)
+  [ "$kills" != "$oom_kills_seen" ] || return 0
+  oom_kills_seen=$kills
+  save "$oom_log_state" "$(oom_log)"
+}
+
+# Print the first of the given number of processes killed last as a JSON array. The state file can be written by every
+# user, so its lines are only printed if they are valid.
+oom_killed_json() {
+  oom_log | grep -E '^[0-9]+\.[0-9]+ [0-9]+ (instance|container) [A-Za-z0-9 ._:/+@#()-]+$' | tail -n "$1" \
+    | head -n "$max_oom_killed" | awk -v now="$(date +%s)" '
+      NR == FNR { booted = now - $1; next }
+      { name = $0; sub(/^[^ ]+ [^ ]+ [^ ]+ /, "", name)
+        out = out (out ? "," : "") sprintf("{\"name\":\"%s\",\"memory_bytes\":%.0f,\"container_limit\":%s,\"at\":%.0f}",
+                                           name, $2, $3 == "container" ? "true" : "false", booted + $1) }
+      END { print "[" out "]" }' /proc/uptime -
+}
+
 case "${1:-}" in
   sample)
     while true; do
       sample_once
       sample_cpu
+      sample_oom
       sleep "$interval"
     done
     ;;
@@ -129,13 +185,15 @@ case "${1:-}" in
   report)
     echo "Peak usage"
     echo "----------"
-    peaks | awk '{ printf "%-16s: %6.1f of %6.1f GiB (%d%%)\n", $1, $2 / 1024^3, $3 / 1024^3, ($3 > 0 ? 100 * $2 / $3 : 0) }'
+    peaks | awk '{ printf "%-16s: %6.1f of %6.1f GiB (%3d%%) at %02d:%02d:%02d UTC\n",
+                          $1, $2 / 1024^3, $3 / 1024^3, ($3 > 0 ? 100 * $2 / $3 : 0),
+                          $4 % 86400 / 3600, $4 % 3600 / 60, $4 % 60 }'
     ;;
   json)
     peaks | awk '
-      $1 == "RAM"  { mem = sprintf("\"memory\":{\"used_bytes\":%.0f,\"total_bytes\":%.0f}", $2, $3); next }
-      $1 == "Swap" { swap = sprintf("\"swap\":{\"used_bytes\":%.0f,\"total_bytes\":%.0f}", $2, $3); next }
-      { disks = disks (disks ? "," : "") sprintf("{\"mount\":\"%s\",\"used_bytes\":%.0f,\"total_bytes\":%.0f}", $1, $2, $3) }
+      $1 == "RAM"  { mem = sprintf("\"memory\":{\"used_bytes\":%.0f,\"total_bytes\":%.0f,\"peak_at\":%.0f}", $2, $3, $4); next }
+      $1 == "Swap" { swap = sprintf("\"swap\":{\"used_bytes\":%.0f,\"total_bytes\":%.0f,\"peak_at\":%.0f}", $2, $3, $4); next }
+      { disks = disks (disks ? "," : "") sprintf("{\"mount\":\"%s\",\"used_bytes\":%.0f,\"total_bytes\":%.0f,\"peak_at\":%.0f}", $1, $2, $3, $4) }
       END {
         out = "\"disks\":[" disks "]"
         if (mem) out = out "," mem
@@ -155,7 +213,11 @@ case "${1:-}" in
     [ -z "$cpu_usage" ] || members="$members,\"cpu_usage\":$cpu_usage"
     oom_kills_before=$(cat "$oom_state" 2>/dev/null)
     # Only a number, as the shell would run commands in anything else, and every user can write to /dev/shm
-    [[ ! "$oom_kills_before" =~ ^[0-9]+$ ]] || members="$members,\"oom_kills\":$(($(oom_kills) - oom_kills_before))"
+    if [[ "$oom_kills_before" =~ ^[0-9]+$ ]]; then
+      kills=$(($(oom_kills) - oom_kills_before))
+      members="$members,\"oom_kills\":$kills"
+      [ "$kills" -le 0 ] || members="$members,\"oom_killed\":$(oom_killed_json "$kills")"
+    fi
     echo "$members"
     ;;
   summary)
