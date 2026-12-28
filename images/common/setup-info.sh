@@ -16,16 +16,20 @@ json_escape() {
   echo -n "$s"
 }
 
-# Convert a size printed by lshw, like 16GiB or 512MiB, to GiB
-to_gib() {
-  awk '{ print int((/MiB/ ? $1 / 1024 : $1) * 100 + 0.5) / 100 }'
+# The RAM of the instance in GiB, rounded up as the firmware reserves a little of it. Not MemTotal, which also lacks what
+# the kernel reserves, several GiB on large instances. Not lshw either: it takes 2 to 3 seconds, for which the runner waits.
+ram_gib() {
+  awk -v page_size="$(getconf PAGESIZE)" '
+    $1 == "present" { pages += $2 }
+    END { gib = pages * page_size / 1024^3; print (gib <= 0.5 ? 0.5 : int(gib) + (gib > int(gib))) }
+  ' "${SPRINTERS_ZONEINFO_FILE:-/proc/zoneinfo}"
 }
 
 # ImageVersion comes from /etc/environment, which entrypoint.sh exports
 detail="https://sprinters.sh
 Image    : ${ImageVersion:-unknown}
 vCPUs    : $(nproc)
-RAM      : $(sudo lshw -short -C memory 2>/dev/null | grep -i "system memory" | awk '{print $3}' | to_gib) GiB
+RAM      : $(ram_gib) GiB
 Root     : $(lsblk -n -d -o SIZE,MOUNTPOINTS,TYPE --bytes | grep disk | grep -v -e SWAP -e / | tail -n 1 | awk '{print $1/1024^3}') GiB
 Swap     : $(lsblk -n -d -o SIZE,MOUNTPOINTS --bytes | grep SWAP | awk '{print $1/1024^3}') GiB
 Temp     : $(lsblk -n -d -o SIZE,MOUNTPOINTS,TYPE --bytes | grep disk | grep / | awk '{print $1/1024^3}') GiB"

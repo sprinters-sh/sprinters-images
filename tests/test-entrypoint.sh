@@ -17,6 +17,23 @@ assert_eq "terminating publishes a single shutdown event" "runner-boot runner-sh
 assert_eq "the shutdown event has the peak usage" "true" "$(jq 'has("peak_usage")' /tmp/usage-runner-shutdown)"
 
 
+# Sprinters is unreachable, so that sending the boot event takes a while
+rm /tmp/events
+cp /publish-event.sh /tmp/publish-event.quick
+printf '#!/bin/bash\n[ "$1" = runner-boot ] && sleep 5\necho "$1" >> /tmp/events\n' > /tmp/publish-event.slow
+cat /tmp/publish-event.slow > /publish-event.sh
+printf '#!/bin/bash\necho runner-started >> /tmp/events\nexec sleep 60\n' > /tmp/runner/run.sh
+(cd /tmp/runner && JITCONFIG=dummy exec /entrypoint.sh >/dev/null 2>&1) &
+entrypoint=$!
+sleep 3
+assert_eq "the runner doesn't wait for the boot event" "runner-started" "$(xargs < /tmp/events)"
+sleep 3
+assert_eq "the boot event is still sent" "runner-started runner-boot" "$(xargs < /tmp/events)"
+kill -TERM "$entrypoint"
+wait "$entrypoint" 2>/dev/null
+cat /tmp/publish-event.quick > /publish-event.sh
+rm /tmp/publish-event.quick /tmp/publish-event.slow
+
 # The runner crashes during a job, without calling the job-completed hook
 rm /tmp/events
 printf '#!/bin/bash\n/usage.sh start\nexit 1\n' > /tmp/runner/run.sh

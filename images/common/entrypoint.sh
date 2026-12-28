@@ -8,7 +8,8 @@ fi
 readonly jit_config=$JITCONFIG
 unset JITCONFIG
 
-/publish-event.sh runner-boot
+# In the background, as the runner would otherwise wait for it, up to a second and longer while Sprinters is unreachable
+/publish-event.sh runner-boot &
 
 # Prefix text with timestamp (Example: 2024-11-19 08:08:03 My command output)
 timestamp() {

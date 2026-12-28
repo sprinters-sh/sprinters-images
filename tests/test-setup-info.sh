@@ -11,12 +11,12 @@ assert_eq "the detail starts with the link" "https://sprinters.sh" "$(head -1 <<
 assert_contains "the detail has the escaped image version" "Image    : 1.2 \"quoted\" \\back	tab" "$detail"
 assert_contains "the detail has the vCPUs" "vCPUs    : $(nproc)" "$detail"
 
-# lshw prints sizes below 1 GiB in MiB
-mkdir -p /tmp/lshw-bin
-printf '#!/bin/bash\necho "/0/0  memory  $LSHW_SIZE System Memory"\n' > /tmp/lshw-bin/lshw
-printf '#!/bin/bash\nexec "$@"\n' > /tmp/lshw-bin/sudo
-chmod +x /tmp/lshw-bin/*
-for size in "512MiB 0.5" "440MiB 0.43" "16GiB 16" "1536GiB 1536"; do
-  LSHW_SIZE=${size% *} PATH=/tmp/lshw-bin:$PATH /setup-info.sh /tmp/setup_info
-  assert_contains "${size% *} of RAM are shown in GiB" "RAM      : ${size#* } GiB" "$(jq -r '.[0].detail' /tmp/setup_info)"
+# The kernel doesn't see the little RAM the firmware reserves. In MiB, spread over two zones.
+for size in "498 0.5" "1003 1" "8111 8" "16303 16" "393100 384" "1572750 1536" "8192 8"; do
+  pages=$((${size% *} * 1024 * 1024 / $(getconf PAGESIZE)))
+  printf 'Node 0, zone DMA\n  pages free 1\n        present  1000\n        managed  900\nNode 0, zone Normal\n        present  %s\n' \
+    $((pages - 1000)) > /tmp/zoneinfo
+  SPRINTERS_ZONEINFO_FILE=/tmp/zoneinfo /setup-info.sh /tmp/setup_info
+  assert_contains "${size% *} MiB of usable RAM are shown as ${size#* } GiB" "RAM      : ${size#* } GiB" \
+    "$(jq -r '.[0].detail' /tmp/setup_info)"
 done
