@@ -1,4 +1,5 @@
 #!/bin/bash
+# Exits with an error if Sprinters didn't accept the event. Without a webhook, there is nothing to do.
 # shellcheck disable=SC2155
 
 readonly event_name=$1
@@ -44,9 +45,13 @@ sha256=$(printf "%s" "$payload" | sha256sum | awk '{print $1}')
 # With retries, as Sprinters can be unreachable for a moment while it is deployed. It ignores events it gets twice.
 # With a limit on all attempts together: the runner only starts, and the job only runs, once their events are sent, and
 # an instance that is terminated only has about 10 seconds left.
-timeout 10 curl -s -k "$url" --max-time 3 --retry 9 --retry-delay 1 --retry-all-errors \
+status=$(timeout 10 curl -s -k "$url" --max-time 3 --retry 9 --retry-delay 1 --retry-all-errors \
   -H "Content-Type: application/json" \
   -H "X-Runner-Delivery: $uuid" \
   -H "X-Runner-Action: event" \
   -H "X-Runner-Sha256: $sha256" \
-  -d "$payload" || echo "$event event publishing failed"
+  -o /dev/null -w '%{http_code}' -d "$payload")
+if [ "$status" != "200" ]; then
+  echo "$event event publishing failed (HTTP status: ${status:-none})"
+  exit 1
+fi

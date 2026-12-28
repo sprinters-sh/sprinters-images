@@ -37,6 +37,7 @@ while [ $# -gt 0 ]; do
   if [ "$1" = "-d" ]; then printf '%s' "$2" > "$CURL_PAYLOAD"; fi
   shift
 done
+echo 200
 EOF
   chmod +x /tmp/stub-bin/curl
   export PATH=/tmp/stub-bin:$PATH

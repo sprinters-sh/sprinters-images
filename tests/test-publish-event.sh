@@ -42,6 +42,7 @@ perl /tmp/server.pl &
 server=$!
 sleep 1
 publish runner-shutdown >/dev/null
+assert_eq "a delivered event is reported as such" "0" "$?"
 assert_eq "an event is sent again when the request hangs" "runner-shutdown" "$(jq -r .event /tmp/received 2>/dev/null)"
 wait "$server" 2>/dev/null
 
@@ -57,3 +58,13 @@ output=$(publish job-started)
 elapsed=$((SECONDS - started))
 assert_contains "giving up is reported" "event publishing failed" "$output"
 assert_eq "it gives up after about 10 seconds" "true" "$([ "$elapsed" -ge 8 ] && [ "$elapsed" -le 11 ] && echo true || echo "${elapsed}s")"
+
+sed 's/^my \$hanging.*//; s/200 OK/400 Bad Request/' /tmp/server.pl > /tmp/rejecting-server.pl
+perl /tmp/rejecting-server.pl &
+server=$!
+sleep 1
+started=$SECONDS
+publish runner-reclaim >/dev/null
+assert_eq "a rejected event is reported as an error" "1" "$?"
+assert_eq "a rejected event isn't sent again" "true" "$([ $((SECONDS - started)) -le 2 ] && echo true || echo false)"
+wait "$server" 2>/dev/null

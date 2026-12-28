@@ -7,4 +7,5 @@ if [ "${SPRINTERS_JOB_SUMMARY:-}" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" 
   echo "<sub>⚡ Powered by [Sprinters](https://sprinters.sh) · $(/usage.sh summary)</sub>" >> "$GITHUB_STEP_SUMMARY"
 fi
 
-/publish-event.sh job-completed "$(/usage.sh event)"
+# The result of the job must not depend on it
+/publish-event.sh job-completed "$(/usage.sh event)" || true
