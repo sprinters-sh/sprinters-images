@@ -117,8 +117,8 @@ nohup /usage.sh sample >/dev/null 2>&1 &
 
 timestamp "Launching Runner with JIT config ..."
 # With exec, so that run.sh gets the signals itself. It stops the runner with SIGINT, which processes started in the
-# background, like this one by the VM, otherwise ignore, and all of their child processes with them.
-run_quiet exec env --default-signal=INT ./run.sh --jitconfig "$jit_config" &
+# background, like this one, otherwise ignore, and all of their child processes with them. So do they SIGQUIT.
+run_quiet exec env --default-signal=INT,QUIT ./run.sh --jitconfig "$jit_config" &
 runner_pid=$!
 # Every signal handled in the meantime interrupts wait
 while [ -d "/proc/$runner_pid" ]; do
