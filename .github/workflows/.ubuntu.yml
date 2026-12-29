@@ -113,6 +113,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Before the build, as its load could disturb their timing
+      - name: Test scripts
+        run: tests/run.sh "${{ inputs.ubuntu-version }}"
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
 

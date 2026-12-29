@@ -60,10 +60,11 @@ in the `build` stage. A single stage can be built with `--target`, for example
 ## Tests
 
 The scripts in [`images/common`](images/common), which run in the images at boot and around each job, have tests in
-[`tests`](tests). `tests/run.sh` runs them in a stock container of every Ubuntu version the images are built on, so they
-use the same shell and tools (such as mawk) as the images, without building an image. To test a single version, pass it
-as an argument, for example `tests/run.sh 24.04`. The [`tests`](.github/workflows/tests.yml) workflow runs them, together
-with shellcheck, whenever these scripts or their tests change.
+[`tests`](tests). `tests/run.sh` runs them in a stock container of every Ubuntu version the images are built on, in
+parallel, so they use the same shell and tools (such as mawk) as the images, without building an image. To test a single
+version, pass it as an argument, for example `tests/run.sh 24.04`. Every image build first runs the tests of its Ubuntu
+version. When these scripts or their tests change, the [`tests`](.github/workflows/tests.yml) workflow runs those of all
+versions, together with shellcheck.
 
 ## License
 MIT License

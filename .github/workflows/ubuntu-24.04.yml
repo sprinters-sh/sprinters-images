@@ -30,6 +30,6 @@ jobs:
       minimal: false
       slim: false
       instance: m8id.xlarge:ubuntu-26.04-minimal
-      image-instance: c8id.large:ubuntu-26.04-minimal
+      image-instance: c8id.xlarge:ubuntu-26.04-minimal
       force: ${{ inputs.force == true }}
       force-base: ${{ inputs.force-base == true }}

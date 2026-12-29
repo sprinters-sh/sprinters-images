@@ -14,12 +14,24 @@ if [ ${#versions[@]} -eq 0 ]; then
   done
 fi
 
-status=0
+logs=$(mktemp -d)
+readonly logs
+trap 'rm -rf "$logs"' EXIT
+
+# In parallel, as the tests mostly wait
+pids=()
 for version in "${versions[@]}"; do
-  echo "=== Ubuntu $version ==="
   # SYS_ADMIN lets them mount a small filesystem that they can fill.
   # A small tmpfs at /var/lib/docker gives the usage tests a separate filesystem whose usage they control
-  docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined --tmpfs /var/lib/docker:size=64m -v "$repo:/repo:ro" "ubuntu:$version" bash /repo/tests/in-container.sh \
-    || status=1
+  docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined --tmpfs /var/lib/docker:size=64m \
+    -v "$repo:/repo:ro" "ubuntu:$version" bash /repo/tests/in-container.sh > "$logs/$version" 2>&1 &
+  pids+=($!)
+done
+
+status=0
+for i in "${!versions[@]}"; do
+  wait "${pids[$i]}" || status=1
+  echo "=== Ubuntu ${versions[$i]} ==="
+  cat "$logs/${versions[$i]}"
 done
 exit $status
