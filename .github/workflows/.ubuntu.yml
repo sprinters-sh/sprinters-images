@@ -78,19 +78,6 @@ jobs:
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
 
-      # The Dockerfiles fan out into many parallel stages (one per self-contained tool, plus the
-      # system-package chain), each with its own multi-GB footprint (e.g. the codeql stage alone is
-      # ~9GB). Left unbounded, BuildKit runs all of them at once, and their peak combined disk usage
-      # is what exhausts the runner, not any single stage. This caps how many run concurrently.
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-        with:
-          buildkitd-config-inline: |
-            [worker.oci]
-              max-parallelism = 3
-            [worker.containerd]
-              max-parallelism = 3
-
       - name: Login to GitHub Container Registry
         uses: docker/login-action@v4
         with:
@@ -108,8 +95,11 @@ jobs:
             MINIMAL=${{ inputs.minimal }}
             SLIM=${{ inputs.slim }}
           platforms: ${{ inputs.arm64 && 'linux/arm64' || 'linux/amd64' }}
-          # With load: true, the layers are compressed with gzip, which only uses one core: 20 minutes for the full images
-          outputs: type=docker,compression=zstd
+          # Built by Docker's own BuildKit (without docker/setup-buildx-action), which creates the image right in Docker's
+          # image store. With gzip instead of zstd, compressing the full images takes 20 minutes, as it only uses one core.
+          outputs: type=image,compression=zstd,unpack=true
+          # Its attestation is published as an additional image for the platform unknown/unknown
+          provenance: false
           tags: |
             ghcr.io/sprinters-sh/${{ env.DOCKER_IMAGE }}:latest
             ghcr.io/sprinters-sh/${{ env.DOCKER_IMAGE }}:${{ env.VERSION }}
@@ -119,22 +109,9 @@ jobs:
           DOCKER_TAG: ghcr.io/sprinters-sh/${{ env.DOCKER_IMAGE }}:${{ env.VERSION }}
         run: tests/smoke.sh "$DOCKER_TAG"
 
-      # Only reuses the build cache: https://docs.docker.com/build/ci/github-actions/test-before-push/
+      # Uploads exactly the image that was tested, without building or compressing it again
       - name: Push
-        uses: docker/build-push-action@v7
-        with:
-          context: images
-          file: ${{ env.DOCKERFILE_NAME }}
-          build-args: |
-            RUNNER_IMAGE_VERSION=${{ env.VERSION }}
-            MINIMAL=${{ inputs.minimal }}
-            SLIM=${{ inputs.slim }}
-          platforms: ${{ inputs.arm64 && 'linux/arm64' || 'linux/amd64' }}
-          # The same compression as above, so that the layers aren't compressed again
-          outputs: type=registry,compression=zstd
-          # Its attestation is published as an additional image for the platform unknown/unknown
-          provenance: false
-          tags: |
-            ghcr.io/sprinters-sh/${{ env.DOCKER_IMAGE }}:latest
-            ghcr.io/sprinters-sh/${{ env.DOCKER_IMAGE }}:${{ env.VERSION }}
+        run: |
+          docker push --quiet "ghcr.io/sprinters-sh/$DOCKER_IMAGE:$VERSION"
+          docker push --quiet "ghcr.io/sprinters-sh/$DOCKER_IMAGE:latest"
 
