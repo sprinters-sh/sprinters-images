@@ -108,7 +108,8 @@ jobs:
             MINIMAL=${{ inputs.minimal }}
             SLIM=${{ inputs.slim }}
           platforms: ${{ inputs.arm64 && 'linux/arm64' || 'linux/amd64' }}
-          load: true
+          # With load: true, the layers are compressed with gzip, which only uses one core: 20 minutes for the full images
+          outputs: type=docker,compression=zstd
           tags: |
             ghcr.io/sprinters-sh/${{ env.DOCKER_IMAGE }}:latest
             ghcr.io/sprinters-sh/${{ env.DOCKER_IMAGE }}:${{ env.VERSION }}
@@ -129,7 +130,8 @@ jobs:
             MINIMAL=${{ inputs.minimal }}
             SLIM=${{ inputs.slim }}
           platforms: ${{ inputs.arm64 && 'linux/arm64' || 'linux/amd64' }}
-          push: true
+          # The same compression as above, so that the layers aren't compressed again
+          outputs: type=registry,compression=zstd
           # Its attestation is published as an additional image for the platform unknown/unknown
           provenance: false
           tags: |

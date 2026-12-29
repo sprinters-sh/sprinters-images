@@ -25,5 +25,5 @@ jobs:
       arm64: true
       minimal: true
       slim: false
-      instance: r8gd.large:ubuntu-26.04-arm-minimal:ap-south-1
+      instance: c9gd.large:ubuntu-26.04-arm-minimal
       force: ${{ inputs.force == true }}
