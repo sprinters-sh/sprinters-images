@@ -43,6 +43,13 @@ Both Dockerfiles run the scripts in [`images/build`](images/build), which wrap G
   is listed in [`tools.txt`](images/build/tools.txt), together with the image variants that exclude it.
 - `build` merges the tools into the image with `merge.sh`, installs the toolcache, and finalizes and cleans up.
 
+On Ubuntu 24.04, the result is a base image. GitHub's runner, our agent and the scripts in
+[`images/common`](images/common) are put on top of it in the last stage, so changing them doesn't rebuild the rest. The
+workflows publish the base image under a `base-…` tag of the same package, which [`base-tag.sh`](images/base-tag.sh) derives
+from everything it is built from, and reuse it as long as that doesn't change. Run a workflow with `force` to rebuild the
+image after changing a script, and also with `force-base` to update the packages of the base image. Without
+`--build-arg BASE_IMAGE=…`, `docker build` builds both.
+
 `tool.sh` exports what an installer added, and fails the build if it did more than adding files below `/usr` and `/opt`
 or setting environment variables (apart from `PATH`). Such installers belong in one of the `system` stages.
 

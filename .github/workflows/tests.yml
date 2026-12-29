@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - images/base-tag.sh
       - images/common/**
       - tests/**
       - .github/workflows/tests.yml
@@ -18,7 +19,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Shellcheck
-        run: docker run --rm -v "$PWD:/mnt:ro" -w /mnt koalaman/shellcheck:stable -x --severity=warning images/common/*.sh tests/*.sh
+        run: docker run --rm -v "$PWD:/mnt:ro" -w /mnt koalaman/shellcheck:stable -x --severity=warning images/base-tag.sh images/common/*.sh tests/*.sh
 
       - name: Tests
         run: tests/run.sh

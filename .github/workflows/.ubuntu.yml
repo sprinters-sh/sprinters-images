@@ -18,9 +18,19 @@ on:
       instance:
         required: true
         type: string
+      # Set for the Dockerfiles that put the image on a published base image: the smaller instance to use instead of
+      # "instance" if that base image already exists
+      image-instance:
+        required: false
+        type: string
+        default: ''
       force:
         required: true
         type: boolean
+      force-base:
+        required: false
+        type: boolean
+        default: false
 
 env:
   DOCKERFILE_NAME: images/Dockerfile-ubuntu-${{ inputs.ubuntu-version }}
@@ -28,7 +38,8 @@ env:
 
 jobs:
   # Skips images whose tag already exists with the same runner version. A change to the scripts alone doesn't change
-  # either: rebuild those images by running the workflow by hand with force.
+  # either: rebuild those images by running the workflow by hand with force. That only rebuilds the base image if what it
+  # is built from has changed, unless force-base is set, e.g. to update its packages.
   check:
     runs-on:
       - sprinters:aws:m8id.large:ubuntu-26.04-minimal:spot=rerun
@@ -36,6 +47,8 @@ jobs:
     outputs:
       build: ${{ steps.check.outputs.build }}
       version: ${{ steps.check.outputs.version }}
+      base-tag: ${{ steps.base.outputs.tag }}
+      build-base: ${{ steps.base.outputs.build }}
     steps:
       - uses: actions/checkout@v7
 
@@ -62,15 +75,40 @@ jobs:
             echo "build=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Login to GitHub Container Registry
+        if: inputs.image-instance != '' && steps.check.outputs.build == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: base
+        name: Check for an existing base image
+        if: inputs.image-instance != '' && steps.check.outputs.build == 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          TAG=$(images/base-tag.sh "$DOCKERFILE_NAME" "$VERSION" "${{ inputs.minimal }}" "${{ inputs.slim }}")
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.force-base }}" != "true" ] \
+            && docker buildx imagetools inspect "ghcr.io/sprinters-sh/${DOCKER_IMAGE}:${TAG}" > /dev/null; then
+            echo "${DOCKER_IMAGE}:${TAG} already exists: using it"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     needs: check
     if: needs.check.outputs.build == 'true'
     runs-on:
-      - sprinters:aws:${{ inputs.instance }}:spot=rerun
+      - sprinters:aws:${{ needs.check.outputs.build-base == 'false' && inputs.image-instance || inputs.instance }}:spot=rerun
       - ${{ github.run_id }}-${{ github.run_attempt }}-build
 
     env:
       VERSION: ${{ needs.check.outputs.version }}
+      BASE_TAG: ${{ needs.check.outputs.base-tag }}
 
     steps:
       - uses: actions/checkout@v7
@@ -85,6 +123,32 @@ jobs:
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Ubuntu and all tools, which take most of the time
+      - name: Build base image
+        if: needs.check.outputs.build-base == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: images
+          file: ${{ env.DOCKERFILE_NAME }}
+          target: base-image
+          build-args: |
+            RUNNER_IMAGE_VERSION=${{ env.VERSION }}
+            MINIMAL=${{ inputs.minimal }}
+            SLIM=${{ inputs.slim }}
+          platforms: ${{ inputs.arm64 && 'linux/arm64' || 'linux/amd64' }}
+          # Docker unpacks the images it builds by default. This one is only unpacked by the next build, once the build
+          # cache is gone, as the disk would otherwise have to hold the full images unpacked twice.
+          outputs: type=image,compression=zstd,unpack=false
+          provenance: false
+          tags: ghcr.io/sprinters-sh/${{ env.DOCKER_IMAGE }}:${{ env.BASE_TAG }}
+
+      # Before the smoke test, so that it doesn't have to be built again if that fails
+      - name: Push base image
+        if: needs.check.outputs.build-base == 'true'
+        run: |
+          docker push --quiet "ghcr.io/sprinters-sh/$DOCKER_IMAGE:$BASE_TAG"
+          docker builder prune --all --force | tail -n 1
+
       - name: Build
         uses: docker/build-push-action@v7
         with:
@@ -94,10 +158,11 @@ jobs:
             RUNNER_IMAGE_VERSION=${{ env.VERSION }}
             MINIMAL=${{ inputs.minimal }}
             SLIM=${{ inputs.slim }}
+            ${{ inputs.image-instance && format('BASE_IMAGE=ghcr.io/sprinters-sh/{0}:{1}', env.DOCKER_IMAGE, env.BASE_TAG) || '' }}
           platforms: ${{ inputs.arm64 && 'linux/arm64' || 'linux/amd64' }}
           # Built by Docker's own BuildKit (without docker/setup-buildx-action), which creates the image right in Docker's
           # image store. With gzip instead of zstd, compressing the full images takes 20 minutes, as it only uses one core.
-          outputs: type=image,compression=zstd,unpack=true
+          outputs: type=image,compression=zstd
           # Its attestation is published as an additional image for the platform unknown/unknown
           provenance: false
           tags: |

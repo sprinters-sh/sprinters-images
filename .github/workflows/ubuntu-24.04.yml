@@ -7,6 +7,10 @@ on:
         description: Rebuild even if the image already exists with the same runner version
         type: boolean
         default: false
+      force-base:
+        description: With force, also rebuild the base image (Ubuntu and all tools) even if it already exists
+        type: boolean
+        default: false
   push:
     paths-ignore:
       - .github/workflows/*.yml
@@ -26,4 +30,6 @@ jobs:
       minimal: false
       slim: false
       instance: c8id.2xlarge:ubuntu-26.04-minimal
+      image-instance: c8id.large:ubuntu-26.04-minimal
       force: ${{ inputs.force == true }}
+      force-base: ${{ inputs.force-base == true }}

@@ -4,6 +4,9 @@ ARG RUNNER_IMAGE_VERSION_ARM64=20261213.212
 ARG RUNNER_VERSION=2.339.1
 ARG MINIMAL=false
 ARG SLIM=false
+# The image to put the runner, the agent and our scripts on. CI passes a published base image, so that changing them
+# doesn't rebuild everything. By default, it is built as well.
+ARG BASE_IMAGE=base-image
 
 FROM ubuntu:24.04 AS base
 
@@ -97,25 +100,12 @@ RUN --mount=source=build,target=/build \
 RUN --mount=source=build,target=/build /build/toolcache.sh
 RUN --mount=source=build,target=/build /build/finalize.sh
 
-ARG RUNNER_VERSION
-RUN --mount=source=common/setup-agent.sh,target=/setup-agent.sh /setup-agent.sh
-RUN --mount=source=common/setup-runner.sh,target=/setup-runner.sh /setup-runner.sh $RUNNER_VERSION
+# Everything that rarely changes, as a single layer without the files deleted along the way
+FROM scratch AS base-image
+COPY --from=build / /
 
-COPY --chmod=555 common/entrypoint.sh /entrypoint.sh
-COPY --chmod=555 common/start-docker.sh /start-docker.sh
-COPY --chmod=555 common/start-agent.sh /start-agent.sh
-COPY --chmod=555 common/job-started.sh /job-started.sh
-COPY --chmod=555 common/job-completed.sh /job-completed.sh
-COPY --chmod=555 common/publish-event.sh /publish-event.sh
-COPY --chmod=555 common/setup-info.sh /setup-info.sh
-COPY --chmod=555 common/usage.sh /usage.sh
-
-# Quick sanity check ensuring the runner is fully functional
-WORKDIR /home/runner
-ENV HOME=/home/runner
-RUN ./config.sh --version
-
-FROM scratch AS image
+# Everything up to here determines the tag of the base image, see base-tag.sh
+FROM ${BASE_IMAGE} AS image
 
 ARG RUNNER_IMAGE_VERSION
 ARG RUNNER_VERSION
@@ -133,10 +123,16 @@ LABEL org.opencontainers.image.licenses=MIT
 LABEL sh.sprinters.runner-image.version=$RUNNER_IMAGE_VERSION
 LABEL sh.sprinters.runner.version=$RUNNER_VERSION
 
-COPY --from=build / /
-
 USER runner
+WORKDIR /tmp
+
+RUN --mount=source=common/setup-agent.sh,target=/setup-agent.sh /setup-agent.sh
+RUN --mount=source=common/setup-runner.sh,target=/setup-runner.sh /setup-runner.sh $RUNNER_VERSION
+
 WORKDIR /home/runner
 ENV HOME=/home/runner
+
+COPY --chmod=555 common/entrypoint.sh common/start-docker.sh common/start-agent.sh common/job-started.sh \
+    common/job-completed.sh common/publish-event.sh common/setup-info.sh common/usage.sh /
 
 CMD ["/entrypoint.sh"]
