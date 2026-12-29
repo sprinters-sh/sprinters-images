@@ -25,13 +25,18 @@ ram_gib() {
   ' "${SPRINTERS_ZONEINFO_FILE:-/proc/zoneinfo}"
 }
 
+# Print the size in bytes at the start of the last line in GiB, rounded to one decimal, or "none" without any lines
+gib() {
+  awk '{ gib = sprintf("%.1f", $1 / 1024^3) } END { sub(/\.0$/, "", gib); print (NR ? gib " GiB" : "none") }'
+}
+
 # ImageVersion comes from /etc/environment, which entrypoint.sh exports
 detail="https://sprinters.sh
 Image    : ${ImageVersion:-unknown}
 vCPUs    : $(nproc)
 RAM      : $(ram_gib) GiB
-Root     : $(lsblk -n -d -o SIZE,MOUNTPOINTS,TYPE --bytes | grep disk | grep -v -e SWAP -e / | tail -n 1 | awk '{print $1/1024^3}') GiB
-Swap     : $(lsblk -n -d -o SIZE,MOUNTPOINTS --bytes | grep SWAP | awk '{print $1/1024^3}') GiB
-Temp     : $(lsblk -n -d -o SIZE,MOUNTPOINTS,TYPE --bytes | grep disk | grep / | awk '{print $1/1024^3}') GiB"
+Root     : $(lsblk -n -d -o SIZE,MOUNTPOINTS,TYPE --bytes | grep disk | grep -v -e SWAP -e / | gib)
+Swap     : $(lsblk -n -d -o SIZE,MOUNTPOINTS --bytes | grep SWAP | gib)
+Temp     : $(lsblk -n -d -o SIZE,MOUNTPOINTS,TYPE --bytes | grep disk | grep / | gib)"
 
 echo "[{\"group\":\"Powered by Sprinters\",\"detail\":\"$(json_escape "$detail")\"}]" > "$file"

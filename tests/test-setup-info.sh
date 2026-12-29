@@ -20,3 +20,21 @@ for size in "498 0.5" "1003 1" "8111 8" "16303 16" "393100 384" "1572750 1536" "
   assert_contains "${size% *} MiB of usable RAM are shown as ${size#* } GiB" "RAM      : ${size#* } GiB" \
     "$(jq -r '.[0].detail' /tmp/setup_info)"
 done
+
+# Replace lsblk with a stub that prints the given disks: their size in bytes, mount point and type
+mkdir -p /tmp/stub-lsblk
+printf '#!/bin/bash\nprintf "%%s\\n" "$DISKS"\n' > /tmp/stub-lsblk/lsblk
+chmod +x /tmp/stub-lsblk/lsblk
+disks_detail() {
+  DISKS=$1 PATH=/tmp/stub-lsblk:$PATH /setup-info.sh /tmp/setup_info
+  jq -r '.[0].detail' /tmp/setup_info
+}
+
+detail=$(disks_detail $'1073741824 disk\n4294967296 [SWAP] disk\n474000105767 / disk')
+assert_contains "the root disk is shown" $'\nRoot     : 1 GiB\n' "$detail"
+assert_contains "the swap disk is shown" $'\nSwap     : 4 GiB\n' "$detail"
+assert_eq "the size of the temp disk is rounded" "Temp     : 441.4 GiB" "$(tail -n 1 <<< "$detail")"
+
+detail=$(disks_detail '1073741824 disk')
+assert_contains "a missing swap disk is shown" $'\nSwap     : none\n' "$detail"
+assert_eq "a missing temp disk is shown" "Temp     : none" "$(tail -n 1 <<< "$detail")"
