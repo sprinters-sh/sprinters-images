@@ -3,6 +3,11 @@
 /usage.sh start
 /publish-event.sh job-started
 
+# The runner passes it to all later steps, also in containers
+if [ -f /dev/shm/sprinters-agent-url ]; then
+  echo "ACTIONS_RESULTS_URL=$(cat /dev/shm/sprinters-agent-url)" >> "$GITHUB_ENV"
+fi
+
 # shellcheck disable=SC2155
 readonly privileged=$( [ -b /dev/loop0 ] && echo "true" || echo "false" )
 if [ "$privileged" = "true" ]; then

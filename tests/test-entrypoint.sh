@@ -110,6 +110,20 @@ assert_eq "a runner isn't stopped early if Sprinters doesn't know" "runner-boot 
 kill -TERM "$entrypoint"
 wait "$entrypoint" 2>/dev/null
 
+# Whether the runner and the jobs it runs see the secret URL, and what start-agent.sh gets
+mv /start-agent.sh /start-agent.sh.orig
+printf '#!/bin/bash\necho "agent: $CACHE_ACCESS_URL" >> /tmp/events\nexit 1\n' > /start-agent.sh
+chmod 555 /start-agent.sh
+printf '#!/bin/bash\necho "runner: ${CACHE_ACCESS_URL-unset}" >> /tmp/events\n' > /tmp/runner/run.sh
+rm /tmp/events
+(cd /tmp/runner && JITCONFIG=dummy CACHE_ACCESS_URL=http://secret exec /entrypoint.sh >/dev/null 2>&1)
+assert_contains "the agent gets the URL for access to the caches" "agent: http://secret" "$(cat /tmp/events)"
+assert_contains "the runner starts without it, even if the agent doesn't" "runner: unset" "$(cat /tmp/events)"
+rm /tmp/events
+(cd /tmp/runner && JITCONFIG=dummy exec /entrypoint.sh >/dev/null 2>&1)
+assert_not_contains "the agent isn't started for other jobs" "agent:" "$(cat /tmp/events)"
+mv -f /start-agent.sh.orig /start-agent.sh
+
 pkill -f "/tmp/runner|runner.sh" 2>/dev/null
 rm -rf "$deadline_file" /tmp/publish-event.sh
 pkill -f "usage.sh sample" 2>/dev/null

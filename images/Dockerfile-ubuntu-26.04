@@ -86,8 +86,8 @@ RUN --mount=source=build,target=/build /build/toolcache.sh
 RUN --mount=source=build,target=/build /build/finalize.sh
 
 ARG RUNNER_VERSION
-RUN --mount=source=common/setup-agent.sh,target=/setup-agent.sh /setup-agent.sh
 RUN --mount=source=common/setup-runner.sh,target=/setup-runner.sh /setup-runner.sh $RUNNER_VERSION
+RUN --mount=source=common/setup-agent.sh,target=/setup-agent.sh /setup-agent.sh
 
 COPY --chmod=555 common/entrypoint.sh /entrypoint.sh
 COPY --chmod=555 common/start-docker.sh /start-docker.sh

@@ -1,13 +1,37 @@
 #!/bin/bash
+# Starts the agent that keeps the caches of the job in S3, and points the runner in the current folder to it. If anything
+# goes wrong, the runner stays as it is, so that the job uses GitHub's cache.
+#
+# CACHE_ACCESS_URL is where the agent asks Sprinters for access. It is a secret of this runner.
+set -euo pipefail
 
-echo "Patching runner..."
-sed -i 's/\x41\x00\x43\x00\x54\x00\x49\x00\x4F\x00\x4E\x00\x53\x00\x5F\x00\x52\x00\x45\x00\x53\x00\x55\x00\x4C\x00\x54\x00\x53\x00\x5F\x00\x55\x00\x52\x00\x4C\x00/\x41\x00\x43\x00\x54\x00\x49\x00\x4F\x00\x4E\x00\x53\x00\x5F\x00\x52\x00\x45\x00\x53\x00\x55\x00\x4C\x00\x54\x00\x53\x00\x5F\x00\x4F\x00\x52\x00\x4C\x00/g' /home/runner/bin/Runner.Worker.dll
+# Link-local, as containers can't reach localhost. The agent adds it to the VM, for which it needs root.
+export AGENT_ADDRESS=${AGENT_ADDRESS:-169.254.31.85:31385}
+readonly url_file=/dev/shm/sprinters-agent-url
+readonly worker=bin/Runner.Worker.dll
 
-echo "Starting Sprinters Agent..."
-if [ "$SPRINTERS_AGENT_URL" != "" ]; then
-  export ACTIONS_RESULTS_URL=$SPRINTERS_AGENT_URL
-  echo "Using custom Sprinters Agent at $ACTIONS_RESULTS_URL ..."
-else
-  /sprinters-agent/sprinters-agent.sh cache &
-  export ACTIONS_RESULTS_URL=http://localhost:31385
-fi
+# Started again if it ends, e.g. killed for lack of memory, as the runner can't be pointed back to GitHub
+(while true; do
+  sudo --preserve-env=CACHE_ACCESS_URL,AGENT_ADDRESS /sprinters-agent/sprinters-agent || true
+  echo "The agent ended, starting it again ..."
+  sleep 1
+done) &
+readonly agent=$!
+
+for ((i = 0; ; i++)); do
+  if (exec 3<> "/dev/tcp/${AGENT_ADDRESS%:*}/${AGENT_ADDRESS##*:}") 2>/dev/null; then
+    break
+  fi
+  if [ "$i" -ge 50 ]; then
+    echo "Error: The agent isn't listening"
+    kill "$agent"
+    exit 1
+  fi
+  sleep 0.1
+done
+
+# The runner sets this variable for each action, overwriting the one of job-started.sh. It is stored as UTF-16.
+LC_ALL=C sed -i 's/\(A\x00C\x00T\x00I\x00O\x00N\x00S\x00_\x00R\x00E\x00S\x00U\x00L\x00T\x00S\x00_\x00\)U\(\x00R\x00L\x00\)/\1O\2/' "$worker"
+
+# For job-started.sh
+echo "http://$AGENT_ADDRESS/" > "$url_file"

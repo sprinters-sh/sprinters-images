@@ -132,8 +132,8 @@ LABEL sh.sprinters.runner.version=$RUNNER_VERSION
 USER runner
 WORKDIR /tmp
 
-RUN --mount=source=common/setup-agent.sh,target=/setup-agent.sh /setup-agent.sh
 RUN --mount=source=common/setup-runner.sh,target=/setup-runner.sh /setup-runner.sh $RUNNER_VERSION
+RUN --mount=source=common/setup-agent.sh,target=/setup-agent.sh /setup-agent.sh
 
 WORKDIR /home/runner
 ENV HOME=/home/runner

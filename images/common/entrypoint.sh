@@ -7,6 +7,9 @@ if [[ -z "$JITCONFIG" ]]; then
 fi
 readonly jit_config=$JITCONFIG
 unset JITCONFIG
+# A secret, which would otherwise end up in the log of the job, as job-started.sh prints all variables
+readonly cache_access_url=${CACHE_ACCESS_URL:-}
+unset CACHE_ACCESS_URL
 
 # In the background, as the runner would otherwise wait for it, up to a second and longer while Sprinters is unreachable
 /publish-event.sh runner-boot &
@@ -102,10 +105,9 @@ else
   timestamp "Unprivileged mode: disabled Docker support"
 fi
 
-if [ "$SPRINTERS_AGENT" = "true" ]; then
+if [ -n "$cache_access_url" ]; then
   timestamp "Starting Sprinters Agent ..."
-  # Start within same shell to ensure exported vars are visible
-  . /start-agent.sh
+  CACHE_ACCESS_URL=$cache_access_url /start-agent.sh || timestamp "Failed to start the agent, using GitHub's cache"
 fi
 
 timestamp "Writing setup info ..."

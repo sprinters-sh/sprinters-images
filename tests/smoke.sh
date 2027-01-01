@@ -9,6 +9,17 @@ readonly image=$1
 
 docker run --rm "$image" ./config.sh --version
 
+echo "=== Agent ==="
+docker run --rm --cap-add NET_ADMIN -e CACHE_ACCESS_URL=http://127.0.0.1:1/ -e GITHUB_ENV=/tmp/github_env "$image" bash -ec '
+  /start-agent.sh
+  ./config.sh --version > /dev/null
+  [ "$(tr -d "\0" < bin/Runner.Worker.dll | grep -ao "ACTIONS_RESULTS_.RL")" = ACTIONS_RESULTS_ORL ]
+  /job-started.sh > /dev/null
+  grep -x "ACTIONS_RESULTS_URL=http://169.254.31.85:31385/" /tmp/github_env
+  # Without the token of a job, it refuses the request itself
+  curl -s -o /dev/null -w "The agent answers with status %{http_code}\n" -X POST -d "{}" -H "Content-Type: application/json" \
+    http://169.254.31.85:31385/twirp/github.actions.results.api.v1.CacheService/GetCacheEntryDownloadURL'
+
 # Several times, but only pulling an image once, as the first problem starting Docker on Ubuntu 26.04 only hit a quarter of the starts
 for i in 1 2 3 4 5; do
   echo "=== Docker start $i ==="
