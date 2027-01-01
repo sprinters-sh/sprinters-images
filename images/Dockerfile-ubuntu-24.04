@@ -100,9 +100,15 @@ RUN --mount=source=build,target=/build \
 RUN --mount=source=build,target=/build /build/toolcache.sh
 RUN --mount=source=build,target=/build /build/finalize.sh
 
-# Everything that rarely changes, as a single layer without the files deleted along the way
+# Everything that rarely changes, without the files deleted along the way. In several layers of 8 to 12 GiB, as the registry
+# limits the speed of each download, and layers are downloaded in parallel. The folders themselves are part of the layer
+# before theirs, with their owners and permissions.
 FROM scratch AS base-image
-COPY --from=build / /
+COPY --from=build --exclude=opt/* --exclude=usr/local/* --exclude=usr/share/* / /
+COPY --from=build /opt /opt
+COPY --from=build --exclude=lib/* /usr/local /usr/local
+COPY --from=build /usr/local/lib /usr/local/lib
+COPY --from=build /usr/share /usr/share
 
 # Everything up to here determines the tag of the base image, see base-tag.sh
 FROM ${BASE_IMAGE} AS image

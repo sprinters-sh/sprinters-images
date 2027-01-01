@@ -77,11 +77,9 @@ jobs:
 
       - name: Login to GitHub Container Registry
         if: inputs.image-instance != '' && steps.check.outputs.build == 'true'
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_REPOSITORY_OWNER" --password-stdin
 
       - id: base
         name: Check for an existing base image
@@ -109,6 +107,7 @@ jobs:
     env:
       VERSION: ${{ needs.check.outputs.version }}
       BASE_TAG: ${{ needs.check.outputs.base-tag }}
+      PLATFORM: ${{ inputs.arm64 && 'linux/arm64' || 'linux/amd64' }}
 
     steps:
       - uses: actions/checkout@v7
@@ -117,61 +116,86 @@ jobs:
       - name: Test scripts
         run: tests/run.sh "${{ inputs.ubuntu-version }}"
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
       - name: Login to GitHub Container Registry
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_REPOSITORY_OWNER" --password-stdin
 
       # Ubuntu and all tools, which take most of the time
       - name: Build base image
         if: needs.check.outputs.build-base == 'true'
-        uses: docker/build-push-action@v7
-        with:
-          context: images
-          file: ${{ env.DOCKERFILE_NAME }}
-          target: base-image
-          build-args: |
-            RUNNER_IMAGE_VERSION=${{ env.VERSION }}
-            MINIMAL=${{ inputs.minimal }}
-            SLIM=${{ inputs.slim }}
-          platforms: ${{ inputs.arm64 && 'linux/arm64' || 'linux/amd64' }}
+        run: |
           # Docker unpacks the images it builds by default. This one is only unpacked by the next build, once the build
           # cache is gone, as the disk would otherwise have to hold the full images unpacked twice.
-          outputs: type=image,compression=zstd,unpack=false
-          provenance: false
-          tags: ghcr.io/sprinters-sh/${{ env.DOCKER_IMAGE }}:${{ env.BASE_TAG }}
+          docker buildx build \
+            --file "$DOCKERFILE_NAME" \
+            --target base-image \
+            --build-arg RUNNER_IMAGE_VERSION="$VERSION" \
+            --build-arg MINIMAL="${{ inputs.minimal }}" \
+            --build-arg SLIM="${{ inputs.slim }}" \
+            --platform "$PLATFORM" \
+            --output type=image,compression=zstd,unpack=false \
+            --provenance=false \
+            --tag "ghcr.io/sprinters-sh/$DOCKER_IMAGE:$BASE_TAG" \
+            images
 
       # Before the smoke test, so that it doesn't have to be built again if that fails
       - name: Push base image
         if: needs.check.outputs.build-base == 'true'
         run: |
+          # The layers should be of similar size, as the largest one determines how long the download takes
+          docker history --format 'table {{.Size}}\t{{.CreatedBy}}' "ghcr.io/sprinters-sh/$DOCKER_IMAGE:$BASE_TAG"
           docker push --quiet "ghcr.io/sprinters-sh/$DOCKER_IMAGE:$BASE_TAG"
           docker builder prune --all --force | tail -n 1
 
+      # To find out whether the disk limits how fast the base image is downloaded and unpacked: every 10 seconds, prints what
+      # was read and written per second, how many requests were waiting on average, and how much of the time the disk was busy
+      # and every process was waiting for it
+      - name: Start measuring the disk
+        run: |
+          cat > "$RUNNER_TEMP/measure-disk.sh" <<'EOF'
+          disk=$(lsblk -n -d -o KNAME,TYPE,MOUNTPOINTS | awk '$2 == "disk" && $3 ~ "^/" { print $1; exit }')
+          sample() {
+            awk -v disk="$disk" '$3 == disk { printf "%s %s %s %s ", $6, $10, $13, $14 }' /proc/diskstats
+            awk -F 'total=' '$1 ~ "^full" { print $2 }' /proc/pressure/io
+          }
+          previous=$(sample)
+          while sleep 10; do
+            current=$(sample)
+            echo "$previous $current" | awk -v time="$(date -u +%T)" '{
+              printf "%s: read %4.0f MB/s, written %4.0f MB/s, %5.1f waiting, busy %3.0f%%, stalled %3.0f%%\n", time,
+                ($6 - $1) * 512 / 1e7, ($7 - $2) * 512 / 1e7, ($9 - $4) / 1e4, ($8 - $3) / 100, ($10 - $5) / 1e5 }'
+            previous=$current
+          done
+          EOF
+          nohup bash "$RUNNER_TEMP/measure-disk.sh" > "$RUNNER_TEMP/disk.log" 2>&1 &
+
       - name: Build
-        uses: docker/build-push-action@v7
-        with:
-          context: images
-          file: ${{ env.DOCKERFILE_NAME }}
-          build-args: |
-            RUNNER_IMAGE_VERSION=${{ env.VERSION }}
-            MINIMAL=${{ inputs.minimal }}
-            SLIM=${{ inputs.slim }}
-            ${{ inputs.image-instance && format('BASE_IMAGE=ghcr.io/sprinters-sh/{0}:{1}', env.DOCKER_IMAGE, env.BASE_TAG) || '' }}
-          platforms: ${{ inputs.arm64 && 'linux/arm64' || 'linux/amd64' }}
+        run: |
+          BASE_IMAGE_ARGS=()
+          if [ -n "${{ inputs.image-instance }}" ]; then
+            BASE_IMAGE_ARGS=(--build-arg BASE_IMAGE="ghcr.io/sprinters-sh/$DOCKER_IMAGE:$BASE_TAG")
+          fi
           # Built by Docker's own BuildKit (without docker/setup-buildx-action), which creates the image right in Docker's
           # image store. With gzip instead of zstd, compressing the full images takes 20 minutes, as it only uses one core.
-          outputs: type=image,compression=zstd
-          # Its attestation is published as an additional image for the platform unknown/unknown
-          provenance: false
-          tags: |
-            ghcr.io/sprinters-sh/${{ env.DOCKER_IMAGE }}:latest
-            ghcr.io/sprinters-sh/${{ env.DOCKER_IMAGE }}:${{ env.VERSION }}
+          # The attestation of the provenance would be published as an additional image for the platform unknown/unknown.
+          docker buildx build \
+            --file "$DOCKERFILE_NAME" \
+            --build-arg RUNNER_IMAGE_VERSION="$VERSION" \
+            --build-arg MINIMAL="${{ inputs.minimal }}" \
+            --build-arg SLIM="${{ inputs.slim }}" \
+            "${BASE_IMAGE_ARGS[@]}" \
+            --platform "$PLATFORM" \
+            --output type=image,compression=zstd \
+            --provenance=false \
+            --tag "ghcr.io/sprinters-sh/$DOCKER_IMAGE:latest" \
+            --tag "ghcr.io/sprinters-sh/$DOCKER_IMAGE:$VERSION" \
+            images
+
+      - name: Show how busy the disk was
+        run: |
+          pkill -f measure-disk.sh
+          cat "$RUNNER_TEMP/disk.log"
 
       - name: Smoke test
         env:

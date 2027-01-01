@@ -83,8 +83,17 @@ else
   sudo -E pwsh -f "${SCRIPTS}/Install-PowerShellAzModules.ps1"
   upstream install-actions-cache.sh
 
-  # Skip tests due to Docker <-> VM differences: they expect the apt sources and mirror list of an
-  # Azure VM, which has an Azure mirror our container lacks.
-  skip_tests install-apt-common.sh
-  upstream install-apt-common.sh
+  # Instead of install-apt-common.sh, which installs these packages one by one. That takes 5 minutes, as each call of apt
+  # takes about 4 seconds. A single call fails if one of them can't be installed, like netcat on Ubuntu 24.04, which is
+  # only a name that several packages provide. The script ignores such errors, so these are still tried on their own.
+  packages=$(jq -r '.apt | (.common_packages + .cmd_packages)[]' ${INSTALLER_SCRIPT_FOLDER}/toolset.json)
+  installable=$(apt-cache policy $packages \
+    | awk '/^[^ ]/ { sub(/:$/, ""); package = $0 } $1 == "Candidate:" && $2 != "(none)" { print package }')
+  sudo -E apt-get install --no-install-recommends $installable
+  # The apt-get of configure-apt-mock.sh never fails
+  dpkg-query -W $installable > /dev/null
+  for package in $(comm -23 <(sort -u <<< "$packages") <(sort -u <<< "$installable")); do
+    echo "Not installable by its name: $package"
+    sudo -E apt-get install --no-install-recommends "$package"
+  done
 fi
