@@ -150,21 +150,19 @@ jobs:
 
       # To find out whether the disk limits how fast the base image is downloaded and unpacked: every 10 seconds, prints what
       # was read and written per second, how many requests were waiting on average, and how much of the time the disk was busy
-      # and every process was waiting for it
       - name: Start measuring the disk
         run: |
           cat > "$RUNNER_TEMP/measure-disk.sh" <<'EOF'
           disk=$(lsblk -n -d -o KNAME,TYPE,MOUNTPOINTS | awk '$2 == "disk" && $3 ~ "^/" { print $1; exit }')
           sample() {
-            awk -v disk="$disk" '$3 == disk { printf "%s %s %s %s ", $6, $10, $13, $14 }' /proc/diskstats
-            awk -F 'total=' '$1 ~ "^full" { print $2 }' /proc/pressure/io
+            awk -v disk="$disk" '$3 == disk { print $6, $10, $13, $14 }' /proc/diskstats
           }
           previous=$(sample)
           while sleep 10; do
             current=$(sample)
             echo "$previous $current" | awk -v time="$(date -u +%T)" '{
-              printf "%s: read %4.0f MB/s, written %4.0f MB/s, %5.1f waiting, busy %3.0f%%, stalled %3.0f%%\n", time,
-                ($6 - $1) * 512 / 1e7, ($7 - $2) * 512 / 1e7, ($9 - $4) / 1e4, ($8 - $3) / 100, ($10 - $5) / 1e5 }'
+              printf "%s: read %4.0f MB/s, written %4.0f MB/s, %5.1f waiting, busy %3.0f%%\n", time,
+                ($5 - $1) * 512 / 1e7, ($6 - $2) * 512 / 1e7, ($8 - $4) / 1e4, ($7 - $3) / 100 }'
             previous=$current
           done
           EOF
