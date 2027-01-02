@@ -29,7 +29,7 @@ jobs:
       arm64: false
       minimal: true
       slim: false
-      instance: c8id.large:ami-049501233cfca5bf5:cache=s3
+      instance: c8id.large:ubuntu-26.04-minimal:cache=s3
       docker-cache: true
       force: ${{ inputs.force == true }}
       force-base: ${{ inputs.force-base == true }}

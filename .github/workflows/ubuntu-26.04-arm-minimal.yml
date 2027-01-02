@@ -29,7 +29,7 @@ jobs:
       arm64: true
       minimal: true
       slim: false
-      instance: c9gd.large:ami-094029e64798281cc:cache=s3
+      instance: c9gd.large:ubuntu-26.04-arm-minimal:cache=s3
       docker-cache: true
       force: ${{ inputs.force == true }}
       force-base: ${{ inputs.force-base == true }}
