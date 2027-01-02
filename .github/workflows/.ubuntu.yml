@@ -43,9 +43,9 @@ env:
   DOCKER_IMAGE: sprinters-images-ubuntu-${{ inputs.ubuntu-version }}${{ inputs.arm64 && '-arm' || '' }}${{ inputs.minimal && '-minimal' || '' }}${{ inputs.slim && '-slim' || '' }}
 
 jobs:
-  # Skips images whose tag already exists with the same runner version. A change to the scripts alone doesn't change
-  # either: rebuild those images by running the workflow by hand with force. That only rebuilds the base image if what it
-  # is built from has changed, unless force-base is set, e.g. to update its packages.
+  # Skips images whose tag already exists with the same versions of the runner and the agent. A change to the scripts alone
+  # doesn't change any of them: rebuild those images by running the workflow by hand with force. That only rebuilds the
+  # base image if what it is built from has changed, unless force-base is set, e.g. to update its packages.
   check:
     runs-on:
       - sprinters:aws:m8id.large:ubuntu-26.04-minimal:spot=rerun
@@ -67,15 +67,17 @@ jobs:
           fi
           VERSION=$(grep "^ARG ${VERSION_ARG}=" "$DOCKERFILE_NAME" | cut -d '=' -f2)
           RUNNER_VERSION=$(grep "^ARG RUNNER_VERSION=" "$DOCKERFILE_NAME" | cut -d '=' -f2)
-          echo "RUNNER_IMAGE_VERSION: ${VERSION}, RUNNER_VERSION: ${RUNNER_VERSION}"
+          AGENT_VERSION=$(grep "^ARG AGENT_VERSION=" "$DOCKERFILE_NAME" | cut -d '=' -f2)
+          echo "RUNNER_IMAGE_VERSION: ${VERSION}, RUNNER_VERSION: ${RUNNER_VERSION}, AGENT_VERSION: ${AGENT_VERSION}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
           # Fails if Buildx is missing, instead of rebuilding every image because the inspection below failed
           docker buildx version
-          EXISTING_RUNNER_VERSION=$(docker buildx imagetools inspect "ghcr.io/sprinters-sh/${DOCKER_IMAGE}:${VERSION}" \
-            --format '{{index .Image.Config.Labels "sh.sprinters.runner.version"}}' || true)
-          if [ "${{ inputs.force }}" != "true" ] && [ "$EXISTING_RUNNER_VERSION" = "$RUNNER_VERSION" ]; then
-            echo "${DOCKER_IMAGE}:${VERSION} already exists with runner ${RUNNER_VERSION}: skipping"
+          EXISTING=$(docker buildx imagetools inspect "ghcr.io/sprinters-sh/${DOCKER_IMAGE}:${VERSION}" \
+            --format '{{with .Image.Config.Labels}}{{index . "sh.sprinters.runner.version"}} {{index . "sh.sprinters.agent.version"}}{{end}}' \
+            || true)
+          if [ "${{ inputs.force }}" != "true" ] && [ "$EXISTING" = "$RUNNER_VERSION $AGENT_VERSION" ]; then
+            echo "${DOCKER_IMAGE}:${VERSION} already exists with runner ${RUNNER_VERSION} and agent ${AGENT_VERSION}: skipping"
             echo "build=false" >> "$GITHUB_OUTPUT"
           else
             echo "build=true" >> "$GITHUB_OUTPUT"

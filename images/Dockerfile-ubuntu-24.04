@@ -2,6 +2,7 @@ ARG RUNNER_IMAGE_VERSION=20261129.29
 # ARM64 launchers and CI pass this pin as RUNNER_IMAGE_VERSION.
 ARG RUNNER_IMAGE_VERSION_ARM64=20261213.212
 ARG RUNNER_VERSION=2.339.1
+ARG AGENT_VERSION=6
 ARG MINIMAL=false
 ARG SLIM=false
 # The image to put the runner, the agent and our scripts on. CI passes a published base image, so that changing them
@@ -115,6 +116,7 @@ FROM ${BASE_IMAGE} AS image
 
 ARG RUNNER_IMAGE_VERSION
 ARG RUNNER_VERSION
+ARG AGENT_VERSION
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV RUNNER_MANUALLY_TRAP_SIG=1
@@ -128,12 +130,13 @@ LABEL org.opencontainers.image.description="Sprinters GitHub Actions runner"
 LABEL org.opencontainers.image.licenses=MIT
 LABEL sh.sprinters.runner-image.version=$RUNNER_IMAGE_VERSION
 LABEL sh.sprinters.runner.version=$RUNNER_VERSION
+LABEL sh.sprinters.agent.version=$AGENT_VERSION
 
 USER runner
 WORKDIR /tmp
 
 RUN --mount=source=common/setup-runner.sh,target=/setup-runner.sh /setup-runner.sh $RUNNER_VERSION
-RUN --mount=source=common/setup-agent.sh,target=/setup-agent.sh /setup-agent.sh
+RUN --mount=source=common/setup-agent.sh,target=/setup-agent.sh /setup-agent.sh $AGENT_VERSION
 
 WORKDIR /home/runner
 ENV HOME=/home/runner

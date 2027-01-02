@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: Rebuild even if the image already exists with the same runner version
+        description: Rebuild even if the image already exists with the same versions of the runner and the agent
         type: boolean
         default: false
       force-base:

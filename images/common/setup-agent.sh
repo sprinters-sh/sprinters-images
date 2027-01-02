@@ -5,7 +5,8 @@
 # Fail-fast
 set -euo pipefail
 
-readonly agent_version=6
+readonly agent_version=$1
+# The checksums of this version, to be changed with it
 if [ "$(uname -m)" = "aarch64" ]; then
   readonly agent_arch=arm64
   readonly sha256=98ad1cdbfe947a3c200061b07c0105e3e5204d7210ef7f012c4189de9df41eb0
