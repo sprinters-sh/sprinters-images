@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs the agent that keeps the caches of jobs in S3 (https://github.com/sprinters-sh/sprinters-agent).
+# Installs the agent that keeps the caches of jobs in S3 (https://github.com/sprinters-sh/sprinters-agent), and zstd.
 # After setup-runner.sh, as it checks that the runner can be pointed to the agent.
 
 # Fail-fast
@@ -9,10 +9,10 @@ readonly agent_version=$1
 # The checksums of this version, to be changed with it
 if [ "$(uname -m)" = "aarch64" ]; then
   readonly agent_arch=arm64
-  readonly sha256=98ad1cdbfe947a3c200061b07c0105e3e5204d7210ef7f012c4189de9df41eb0
+  readonly sha256=b7870906daee5e28de1c26e7ed55a1ca529490cf29cecc93ffadb9ec6abb2a69
 else
   readonly agent_arch=x64
-  readonly sha256=c609fce7985347ffcc25ea2d1414d8a33dbcea625ae38e7a8967b3ff3d8c75b5
+  readonly sha256=55107ed559378c31567a0ddaa2407b6e65a071c8536c65697fd7bb47ae7ae0a3
 fi
 
 archive=$(mktemp)
@@ -30,3 +30,13 @@ if [ "$count" != 1 ]; then
   echo "Error: Runner.Worker.dll has ACTIONS_RESULTS_URL $count times instead of once"
   exit 1
 fi
+
+# Only missing in the minimal images. Without it, GitHub's cache client falls back to gzip, which takes 4 times as long to
+# unpack a cache and 8 times as long to pack it, and can't use the caches of jobs on the other images.
+if ! command -v zstd > /dev/null; then
+  sudo apt-get update -qq
+  sudo apt-get install -qqy --no-install-recommends zstd
+  sudo rm -rf /var/lib/apt/lists/*
+fi
+# Apt-get doesn't always fail in these images
+zstd --version

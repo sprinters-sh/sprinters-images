@@ -9,6 +9,9 @@ readonly image=$1
 
 docker run --rm "$image" ./config.sh --version
 
+echo "=== zstd ==="
+docker run --rm "$image" zstd --version
+
 echo "=== Agent ==="
 docker run --rm --cap-add NET_ADMIN -e CACHE_ACCESS_URL=http://127.0.0.1:1/ -e GITHUB_ENV=/tmp/github_env "$image" bash -ec '
   /start-agent.sh

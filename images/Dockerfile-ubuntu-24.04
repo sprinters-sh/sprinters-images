@@ -2,7 +2,7 @@ ARG RUNNER_IMAGE_VERSION=20261129.29
 # ARM64 launchers and CI pass this pin as RUNNER_IMAGE_VERSION.
 ARG RUNNER_IMAGE_VERSION_ARM64=20261213.212
 ARG RUNNER_VERSION=2.339.1
-ARG AGENT_VERSION=6
+ARG AGENT_VERSION=7
 ARG MINIMAL=false
 ARG SLIM=false
 # The image to put the runner, the agent and our scripts on. CI passes a published base image, so that changing them
