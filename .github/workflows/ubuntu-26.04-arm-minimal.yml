@@ -7,6 +7,10 @@ on:
         description: Rebuild even if the image already exists with the same runner version
         type: boolean
         default: false
+      force-base:
+        description: With force, also rebuild Ubuntu and all tools instead of using the Docker cache
+        type: boolean
+        default: false
   push:
     paths-ignore:
       - .github/workflows/*.yml
@@ -25,5 +29,7 @@ jobs:
       arm64: true
       minimal: true
       slim: false
-      instance: c9gd.large:ubuntu-26.04-arm-minimal
+      instance: c9gd.large:ami-094029e64798281cc:cache=s3
+      docker-cache: true
       force: ${{ inputs.force == true }}
+      force-base: ${{ inputs.force-base == true }}

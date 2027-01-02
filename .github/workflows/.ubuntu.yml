@@ -24,6 +24,12 @@ on:
         required: false
         type: string
         default: ''
+      # For the Dockerfiles without a published base image: keeps the steps of the Docker build in the cache of GitHub
+      # Actions, so that a change to the runner, the agent or our scripts doesn't rebuild everything
+      docker-cache:
+        required: false
+        type: boolean
+        default: false
       force:
         required: true
         type: boolean
@@ -168,8 +174,29 @@ jobs:
           EOF
           nohup bash "$RUNNER_TEMP/measure-disk.sh" > "$RUNNER_TEMP/disk.log" 2>&1 &
 
+      # Only actions get these, but Buildx needs them for the cache
+      - name: Give Buildx access to the cache
+        if: inputs.docker-cache
+        uses: actions/github-script@v9
+        with:
+          script: |
+            for (const name of ['ACTIONS_RUNTIME_TOKEN', 'ACTIONS_RESULTS_URL', 'ACTIONS_CACHE_SERVICE_V2']) {
+              const value = process.env[name]
+              if (value) core.exportVariable(name, value)
+            }
+
       - name: Build
         run: |
+          CACHE_ARGS=()
+          if [ "${{ inputs.docker-cache }}" = "true" ]; then
+            # With all stages, as the last one only copies the result of the others. An image without its cache is still fine.
+            CACHE_ARGS=(--cache-to "type=gha,mode=max,scope=$DOCKER_IMAGE,ignore-error=true")
+            if [ "${{ inputs.force-base }}" = "true" ]; then
+              CACHE_ARGS+=(--no-cache)
+            else
+              CACHE_ARGS+=(--cache-from "type=gha,scope=$DOCKER_IMAGE")
+            fi
+          fi
           BASE_IMAGE_ARGS=()
           if [ -n "${{ inputs.image-instance }}" ]; then
             BASE_IMAGE_ARGS=(--build-arg BASE_IMAGE="ghcr.io/sprinters-sh/$DOCKER_IMAGE:$BASE_TAG")
@@ -183,6 +210,7 @@ jobs:
             --build-arg MINIMAL="${{ inputs.minimal }}" \
             --build-arg SLIM="${{ inputs.slim }}" \
             "${BASE_IMAGE_ARGS[@]}" \
+            "${CACHE_ARGS[@]}" \
             --platform "$PLATFORM" \
             --output type=image,compression=zstd \
             --provenance=false \
